@@ -906,6 +906,13 @@ function M(color, o = {}) {
 }
 function E(color, intensity = 2.5) { return M(color, { emissive: color, emissiveIntensity: intensity, roughness: .4 }); }
 const GEOS = {};
+// free GPU memory of a model that is gone for good: one-off geometries and per-model material clones (cached ones stay)
+let _geoSet = null, _geoN = -1;
+function disposeModel(root) {
+  if (!root) return; const keys = Object.keys(GEOS).length; if (keys !== _geoN) { _geoN = keys; _geoSet = new Set(Object.values(GEOS)); }
+  root.traverse(o => { if (o.geometry && !_geoSet.has(o.geometry) && !o.geometry.userData.shared) o.geometry.dispose();
+    const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : []; for (const m of ms) if (m.userData && m.userData.own) m.dispose(); });
+}
 function G_box(w, h, d) { const k = 'b' + w + ',' + h + ',' + d; return GEOS[k] || (GEOS[k] = new THREE.BoxGeometry(w, h, d)); }
 function G_cyl(rt, rb, h, s) { const k = 'c' + rt + ',' + rb + ',' + h + ',' + s; return GEOS[k] || (GEOS[k] = new THREE.CylinderGeometry(rt, rb, h, s)); }
 function G_sph(r, w = 10, h = 8) { const k = 's' + r + ',' + w + ',' + h; return GEOS[k] || (GEOS[k] = new THREE.SphereGeometry(r, w, h)); }
@@ -1779,7 +1786,7 @@ function buildEnemyModel(type) {
   return m;
 }
 // hp bars
-const HPB_GEO = new THREE.PlaneGeometry(1, .12); const HPB_BG = new THREE.MeshBasicMaterial({ color: '#1a0a0a', transparent: true, opacity: .75, depthWrite: false });
+const HPB_GEO = new THREE.PlaneGeometry(1, .12); HPB_GEO.userData.shared = true; const HPB_BG = new THREE.MeshBasicMaterial({ color: '#1a0a0a', transparent: true, opacity: .75, depthWrite: false });
 const HPB_FG = new THREE.MeshBasicMaterial({ color: '#e8402a', depthWrite: false }); const HPB_FGB = new THREE.MeshBasicMaterial({ color: '#ff9a1a', depthWrite: false });
 function makeHpBar(w, boss) {
   const g = new THREE.Group(); const bg = new THREE.Mesh(HPB_GEO, HPB_BG); bg.scale.set(w + .06, 1.4, 1); const fg = new THREE.Mesh(HPB_GEO, boss ? HPB_FGB : HPB_FG); fg.position.z = .001; fg.scale.x = w;
@@ -2963,13 +2970,13 @@ function spawnEnemy(type, opts = {}) {
   if (e.T.boss && !opts.quiet) { centerMsg(e.T.title || e.T.name, e.T.sub || ''); Snd.play('horn'); shake(.6); if (G.online && G.isHost) Net.bcast({ t: 'bossIntro', ty: type }); }
   return e;
 }
-function removeEnemyModel(e) { scene.remove(e.m.g); scene.remove(e.bar); clearStatusIcons(e); }
+function removeEnemyModel(e) { scene.remove(e.m.g); scene.remove(e.bar); HPBARS.delete(e.bar); clearStatusIcons(e); disposeModel(e.m.g); }
 function dieAnim(e) { scene.remove(e.bar); clearStatusIcons(e); CORPSES.push({ m: e.m, t: 0, yaw: e.yaw, side: Math.random() < .5 ? -1 : 1 }); burst(V3(e.pos.x, e.pos.y + e.T.bodyY, e.pos.z), 14, e.type === 'bat' ? COLS.dark : COLS.blood, 4, .6, .3, { normal: true, grav: 9 }); Snd.play('edie', e.pos); }
 function updateCorpses(dt) {
   for (let i = CORPSES.length - 1; i >= 0; i--) {
     const c = CORPSES[i]; c.t += dt; const b = c.m.body;
     b.rotation.z = lerp(b.rotation.z, c.side * 1.5, Math.min(1, dt * 8)); if (c.t > 1.2) c.m.g.position.y -= dt * 1.2;
-    if (c.t > 2.4) { scene.remove(c.m.g); CORPSES.splice(i, 1); }
+    if (c.t > 2.4) { scene.remove(c.m.g); disposeModel(c.m.g); CORPSES.splice(i, 1); }
   }
 }
 function playerTargets() { const a = []; for (const p of PL.values()) if (p.alive && !p.invis && p.pos && (G.mode !== 'siege' || (p.team || 'def') !== 'atk')) a.push(p); return a; }
@@ -10934,7 +10941,7 @@ function tierRoll(w) {
 function tintEnemy(e, t) {
   const T = TIERS[t]; if (!T || !T.c || !e.m) return; const c = new THREE.Color(T.c);
   e.m.g.traverse(o => { if (!o.isMesh || !o.material || o.material.isMeshBasicMaterial) return; const mats = Array.isArray(o.material) ? o.material : [o.material];
-    const nm = mats.map(m0 => { if (m0.emissiveIntensity > 1) return m0; const m = m0.clone(); if (m.color) m.color.lerp(c, .72); if (T.glow && m.emissive) { m.emissive.set(T.glow); m.emissiveIntensity = .18; } return m; });
+    const nm = mats.map(m0 => { if (m0.emissiveIntensity > 1) return m0; const m = m0.clone(); m.userData.own = true; if (m.color) m.color.lerp(c, .72); if (T.glow && m.emissive) { m.emissive.set(T.glow); m.emissiveIntensity = .18; } return m; });
     o.material = Array.isArray(o.material) ? nm : nm[0]; });
 }
 function applyTier(e, t, remote) {
@@ -11044,9 +11051,40 @@ updateHUD = function (dt) { const r = updateHUD8bt(dt);
   return r; };
 window.__rg.towerMaxed = towerMaxed;
 
+// ================= performance pass 2: lighter scenery + automatic quality =================
+// small rocks don't need to cast shadows (hundreds of them were drawn twice every frame)
+function lightenScene() { if (WORLD.rockMesh) WORLD.rockMesh.castShadow = false; terrainLod(SET.quality); }
+setTimeout(lightenScene, 0); setTimeout(lightenScene, 3000);
+// terrain level of detail: medium/low draw the ground with a quarter of the triangles (same shape, same heights)
+const TERR = { full: null, half: null };
+function terrainLod(q) {
+  if (!terrain) return; const g = terrain.geometry; if (!TERR.full) TERR.full = g.index;
+  if (q === 'high') { if (g.index !== TERR.full) g.setIndex(TERR.full); return; }
+  if (!TERR.half) { const s = 2, n = Math.floor(GN / s), idx = new Uint32Array(n * n * 6); let k = 0;
+    for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) { const a = (z * s) * GW + x * s, b = a + s, c = a + s * GW, d = c + s; idx[k++] = a; idx[k++] = c; idx[k++] = b; idx[k++] = b; idx[k++] = c; idx[k++] = d; }
+    TERR.half = new THREE.BufferAttribute(idx, 1); }
+  if (g.index !== TERR.half) g.setIndex(TERR.half);
+}
+const applyQuality0p2 = applyQuality;
+applyQuality = function () { const r = applyQuality0p2.apply(this, arguments); try { terrainLod(SET.quality); } catch (e) { console.warn('lod', e); } return r; };
+// automatic quality: if frames keep taking too long while playing, step the quality down (once per step, with a note)
+const AUTOQ = { sum: 0, n: 0, t: 0, done: false };
+const frame0p2 = frame;
+frame = function () {
+  const t0 = performance.now(), n0 = PERFX.n; const r = frame0p2.apply(this, arguments);
+  if (PERFX.n !== n0 && G.state === 'play' && document.visibilityState === 'visible') { AUTOQ.sum += performance.now() - t0; AUTOQ.n++;
+    if (AUTOQ.n >= 240) { const avg = AUTOQ.sum / AUTOQ.n; AUTOQ.sum = 0; AUTOQ.n = 0;
+      if (avg > 13 && SET.quality !== 'low' && SET.autoQ !== false) { SET.quality = SET.quality === 'high' ? 'med' : 'low'; try { localStorage.setItem('rg_settings', JSON.stringify(SET)); } catch (e) { } applyQuality();
+        flashCenterSmall(`⚙ Graphics lowered to ${SET.quality === 'med' ? 'Medium' : 'Low'} to keep your computer cool (Settings to change)`); }
+      else if (avg > 13 && SET.quality === 'low' && (+SET.fpsCap || 0) !== 30 && SET.autoQ !== false) { SET.fpsCap = 30; try { localStorage.setItem('rg_settings', JSON.stringify(SET)); } catch (e) { } flashCenterSmall('⚙ Frame limit set to 30 to keep your computer cool (Settings to change)'); } } }
+  return r;
+};
+window.__rg.terrainLod = terrainLod; window.__rg.AUTOQ = AUTOQ;
+
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
+  { v: '3.3', d: 'Dec 14, 2026', items: ['CRASH FIX: every monster used to leave its 3D parts in graphics memory after dying, which piled up over a long game until the browser crashed. They are now freed', 'Lighter scenery: small rocks no longer cast shadows; Medium and Low quality draw the ground with a quarter of the triangles', 'Automatic graphics: if your computer is struggling, the game steps the quality down (and then caps at 30 FPS) on its own and tells you'] },
   { v: '3.2.3', d: 'Dec 14, 2026', items: ['Fully maxed towers (specialized, both skills at 3 stars) glow soft gold with drifting sparkles, and their menu says MAXED'] },
   { v: '3.2.2', d: 'Dec 14, 2026', items: ['Companions, squad bots and troops no longer attack mind-bent monsters', 'Companion slams crack the ground instead of drawing a ring', 'Mindbend fix: bent monsters (golems especially) now actually reach and attack their old allies instead of standing dizzy next to them'] },
   { v: '3.2.1', d: 'Dec 14, 2026', items: ['Command Center: mouse wheel now scrolls through strikes, Shift + wheel zooms'] },
