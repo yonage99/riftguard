@@ -384,6 +384,7 @@ body.vmode #vmHud{display:block}body.hub .nohub,body.hub #topc,body.hub #buildBa
   <div style="font-size:12px;color:#b5a88f;margin:8px 0 2px">Soundtrack — the game has a built-in orchestral score. Upload your own tracks (e.g. made with Suno) for each moment; they are saved in this browser.</div>
   <div id="musicSlots"></div>
   <div class="setrow"><span>Graphics</span><select id="sQual"><option value="high">High (bloom + shadows)</option><option value="med">Medium (shadows)</option><option value="low">Low (fastest)</option></select><b></b></div>
+  <div class="setrow"><span>Frame limit</span><select id="sFps"><option value="30">30 FPS (coolest, saves battery)</option><option value="60">60 FPS (recommended)</option><option value="0">Unlimited (hottest)</option></select><b></b></div>
   <div class="setrow"><span>Invert mouse Y</span><input type="checkbox" id="sInv" style="width:20px;height:20px"><b></b></div>
   <div class="setrow"><span>Unbreakable towers (co-op)</span><input type="checkbox" id="sGod" style="width:20px;height:20px"><b></b></div>
   <div class="setrow"><span>Challenge (monsters also scale with your levels &amp; towers)</span><select id="sDiff"><option value="normal">Normal</option><option value="hard">Hard</option><option value="brutal">Brutal</option><option value="mythic">Mythic</option></select><b></b></div>
@@ -475,7 +476,7 @@ function fbm(x, y, o = 4) { let s = 0, a = .5, f = 1; for (let i = 0; i < o; i++
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 // ---------- settings ----------
-const SET = Object.assign({ sens: 1, vol: 0.7, quality: 'high', fov: 72, inv: false, diff: 'hard', missAuto: false }, JSON.parse(localStorage.getItem('rg_settings') || '{}'));
+const SET = Object.assign({ fpsCap: 60, sens: 1, vol: 0.7, quality: 'high', fov: 72, inv: false, diff: 'hard', missAuto: false }, JSON.parse(localStorage.getItem('rg_settings') || '{}'));
 function saveSet() { localStorage.setItem('rg_settings', JSON.stringify(SET)); }
 
 // ---------- renderer ----------
@@ -486,7 +487,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap; // soft shadows cost several times more GPU for little visible gain
 // Guard every built-in material against NaN/Infinity pixels. Flat-shaded faces seen edge-on or very close build their
 // normal from screen-space derivatives; when those collapse, normalize(0) is NaN, the whole lighting result is NaN, and
 // bloom smears that one pixel into a huge black block. Safe normals + a bit-level check (compilers cannot optimise
@@ -561,8 +562,8 @@ function setupComposer() {
 }
 function applyQuality() {
   const q = SET.quality;
-  renderer.setPixelRatio(q === 'low' ? 0.8 : q === 'med' ? 1 : Math.min(devicePixelRatio, 1.5));
-  sun.castShadow = q !== 'low';
+  renderer.setPixelRatio(q === 'low' ? 0.75 : q === 'med' ? .9 : Math.min(devicePixelRatio, 1.15));
+  sun.castShadow = q !== 'low'; { const ms = q === 'high' ? 2048 : 1024; if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } } }
   if (q === 'high' && !composer) setupComposer();
   onResize();
 }
@@ -7508,7 +7509,7 @@ function openSettings() {
   const s = $('settings'); s.classList.remove('hidden');
   const bind = (id, key, fmt, apply) => { const el = $(id); if (el.type === 'checkbox') el.checked = !!SET[key]; else el.value = SET[key]; const show = () => { const v = $(id + 'V'); if (v) v.textContent = fmt(SET[key]); }; show(); el.oninput = el.onchange = () => { SET[key] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value; show(); saveSet(); apply && apply(); }; };
   bind('sMvol', 'mvol', v => Math.round(v * 100) + '%', () => Music.setVol(SET.mvol)); renderMusicSlots();
-  bind('sSens', 'sens', v => v.toFixed(2)); bind('sFov', 'fov', v => v); bind('sVol', 'vol', v => Math.round(v * 100) + '%', () => Snd.setVol(SET.vol)); bind('sQual', 'quality', v => '', applyQuality); bind('sInv', 'inv', v => ''); bind('sGod', 'towerGod', v => ''); bind('sMiss', 'missAuto', v => ''); bind('sDiff', 'diff', v => ''); renderHotkeySettings();
+  bind('sSens', 'sens', v => v.toFixed(2)); bind('sFov', 'fov', v => v); bind('sVol', 'vol', v => Math.round(v * 100) + '%', () => Snd.setVol(SET.vol)); bind('sFps', 'fpsCap', v => '', () => { SET.fpsCap = +SET.fpsCap; }); bind('sQual', 'quality', v => '', applyQuality); bind('sInv', 'inv', v => ''); bind('sGod', 'towerGod', v => ''); bind('sMiss', 'missAuto', v => ''); bind('sDiff', 'diff', v => ''); renderHotkeySettings();
 }
 function startSolo(online) {
   G.isHost = true; G.myId = 'host'; PL.clear(); const hp = newPlayer('host', pubProf()); hp.team = 'def'; PL.set('host', hp); ME.team = 'def';
@@ -9949,7 +9950,7 @@ function allyBarsTick() {
   const seen = new Set(), W = innerWidth, H = innerHeight, cam = camera.position;
   const put = (key, pos, y, f, col) => {
     if (cam.distanceTo(pos) > (ME.cmd ? 400 : 60)) return; _abV.set(pos.x, pos.y + y, pos.z).project(camera); if (_abV.z > 1 || Math.abs(_abV.x) > 1.05 || Math.abs(_abV.y) > 1.05) return;
-    let el = AB.els.get(key); if (!el) { el = document.createElement('div'); el.style.cssText = 'position:absolute;width:34px;height:5px;margin-left:-17px;background:rgba(0,0,0,.6);border:1px solid rgba(0,0,0,.8);border-radius:3px;overflow:hidden'; el.innerHTML = '<i style="display:block;height:100%"></i>'; AB.layer.appendChild(el); AB.els.set(key, el); }
+    seen.add(key); let el = AB.els.get(key); if (!el) { el = document.createElement('div'); el.style.cssText = 'position:absolute;width:34px;height:5px;margin-left:-17px;background:rgba(0,0,0,.6);border:1px solid rgba(0,0,0,.8);border-radius:3px;overflow:hidden'; el.innerHTML = '<i style="display:block;height:100%"></i>'; AB.layer.appendChild(el); AB.els.set(key, el); }
     el.style.left = ((_abV.x + 1) / 2 * W).toFixed(1) + 'px'; el.style.top = ((1 - _abV.y) / 2 * H).toFixed(1) + 'px'; el.style.display = '';
     const i = el.firstChild, w = Math.round(clamp(f, 0, 1) * 100) + '%'; if (i.style.width !== w) i.style.width = w; const c = f > .5 ? col : f > .25 ? '#ffc94a' : '#ff5a4a'; if (i._c !== c) { i.style.background = c; i._c = c; } seen.add(key);
   };
@@ -10419,22 +10420,22 @@ addEventListener('keyup', e => { if (e.code !== 'KeyV' || !mechVT) return; e.sto
 
 // ---------- HUD ----------
 function mechHud() {
-  let el = $('mechHud');
+  let el = $('mechHud'); const setH = h => { if (el._h !== h) { el._h = h; el.innerHTML = h; } };
   if (!el) { el = document.createElement('div'); el.id = 'mechHud'; el.style.cssText = 'position:fixed;left:50%;bottom:118px;transform:translateX(-50%);z-index:20;pointer-events:none;font:700 12px system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px #000;text-align:center;min-width:260px'; document.body.appendChild(el); }
-  if (G.state !== 'play' || isHub() || isVMode()) { el.style.display = 'none'; return; }
-  el.style.display = '';
+  if (G.state !== 'play' || isHub() || isVMode()) { if (el.style.display !== 'none') el.style.display = 'none'; return; }
+  if (el.style.display) el.style.display = '';
   const v = ME.veh;
   if (v && isMech(v.type)) {
     const D = MECHS[v.mech], cd = k => v.cds[k] > 0 ? `<span style="opacity:.5">${Math.ceil(v.cds[k])}s</span>` : '<span style="color:#7dff8a">ready</span>';
     const hpP = Math.max(0, v.hp / v.maxHp * 100);
-    el.innerHTML = `<div style="font-size:14px">${D.i} ${D.n} · ⚡ ${Math.ceil(v.power)}s${ME.inVeh ? '' : ' · <span style="color:#ffd36b">press F at your mech to board</span>'}</div>
+    setH(`<div style="font-size:14px">${D.i} ${D.n} · ⚡ ${Math.ceil(v.power)}s${ME.inVeh ? '' : ' · <span style="color:#ffd36b">press F at your mech to board</span>'}</div>
       <div style="height:9px;background:#0008;border:1px solid #fff4;border-radius:5px;margin:3px 0;overflow:hidden"><div style="height:100%;width:${hpP}%;background:${hpP > 35 ? '#5fd85f' : '#ff4a3a'}"></div></div>
-      ${ME.inVeh ? `<div style="font-weight:600;opacity:.95">LMB ${D.w.lmb} · RMB ${D.w.rmb} ${D.cd.rmb ? cd('rmb') : ''} · Q ${D.w.q} ${cd('q')} · E ${D.w.e} ${cd('e')} · Shift dash ${cd('dash')} · Space jets</div>` : ''}`;
+      ${ME.inVeh ? `<div style="font-weight:600;opacity:.95">LMB ${D.w.lmb} · RMB ${D.w.rmb} ${D.cd.rmb ? cd('rmb') : ''} · Q ${D.w.q} ${cd('q')} · E ${D.w.e} ${cd('e')} · Shift dash ${cd('dash')} · Space jets</div>` : ''}`);
     return;
   }
   const f = MECHST.k / MECH_KILLS;
-  el.innerHTML = MECHST.ready ? `<div style="font-size:15px;color:#7fd8ff">⚡ MECH READY — hold <span style="border:1px solid #fff;border-radius:4px;padding:0 5px">V</span></div>`
-    : `<div style="opacity:.85">MECH ${MECHST.k}/${MECH_KILLS} on-foot kills${mechCanEarn() ? '' : ' <span style="color:#ff9a6a">(paused — get on foot)</span>'}</div><div style="height:5px;width:220px;margin:2px auto;background:#0008;border-radius:3px;overflow:hidden"><div style="height:100%;width:${f * 100}%;background:#7fd8ff"></div></div>`;
+  setH(MECHST.ready ? `<div style="font-size:15px;color:#7fd8ff">⚡ MECH READY — hold <span style="border:1px solid #fff;border-radius:4px;padding:0 5px">V</span></div>`
+    : `<div style="opacity:.85">MECH ${MECHST.k}/${MECH_KILLS} on-foot kills${mechCanEarn() ? '' : ' <span style="color:#ff9a6a">(paused — get on foot)</span>'}</div><div style="height:5px;width:220px;margin:2px auto;background:#0008;border-radius:3px;overflow:hidden"><div style="height:100%;width:${f * 100}%;background:#7fd8ff"></div></div>`);
 }
 
 // ================= MEGA BOSSES: every 10th wave =================
@@ -10575,9 +10576,30 @@ resetGame = function () { MECHST.k = 0; MECHST.ready = false; if (ME.veh && isMe
 // Shift + mouse wheel in command view scrolls through tower strikes
 document.addEventListener('wheel', e => { if (!ME.cmd || !e.shiftKey) return; e.preventDefault(); e.stopImmediatePropagation(); const d = e.deltaY || e.deltaX; if (d) cmdSelMove(d > 0 ? 1 : -1); }, { passive: false, capture: true });
 
+// ================= performance: frame limit, cheaper shadows, idle throttling =================
+// A frame limit keeps the GPU from drawing 144+ frames a second on fast screens, which is what heats laptops up.
+const PERFX = { last: 0, n: 0 };
+const frame0px = frame;
+frame = function () {
+  const now = performance.now();
+  let cap = +SET.fpsCap || 0;
+  if (G.state !== 'play') cap = cap ? Math.min(cap, 30) : 30;               // menus don't need more than 30
+  else if (!$('pause').classList.contains('hidden')) cap = 20;              // paused: barely draw
+  if (cap && now - PERFX.last < 1000 / cap - 2) { requestAnimationFrame(frame); return; }
+  PERFX.last = now; PERFX.n++;
+  // shadows: redraw the shadow map every other frame (the sun barely moves)
+  renderer.shadowMap.autoUpdate = false; if (PERFX.n % 2 === 0) renderer.shadowMap.needsUpdate = true;
+  return frame0px();
+};
+// bloom at half resolution: looks the same, costs a quarter
+const setupComposer0px = setupComposer;
+setupComposer = function () { const r = setupComposer0px(); if (bloomPass && !bloomPass._half) { const s0 = bloomPass.setSize.bind(bloomPass); bloomPass.setSize = (w, h) => s0(Math.max(1, w >> 1), Math.max(1, h >> 1)); bloomPass._half = true; if (composer) composer.setSize(innerWidth, innerHeight); } return r; };
+window.__rg.PERFX = PERFX;
+
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
+  { v: '2.7', d: 'Dec 14, 2026', items: ['Performance: the game is capped at 60 frames a second by default (Settings → Frame limit: 30 for coolest and quietest, or Unlimited), menus and the pause screen draw far less, shadows and glow are much cheaper, and a bug that redrew every ally health bar twice a frame is fixed. Your computer should run cooler and smoother'] },
   { v: '2.6', d: 'Dec 14, 2026', items: ['MECHS: get 30 kills on foot (not in a vehicle, tower or command view) to charge the mech meter, then hold V and pick one of 4 mechs to drop from orbit: Vanguard Prime, Stinger, Bastion and Mender. Each has a main gun, right-click weapon, Q ability, E ultimate, Shift dash and Space jump jets, and lasts 120 seconds', 'MEGA BOSSES every 10th wave: Gorgathar the World-Eater, Nyxara Queen of the Void, Pyroclast the Molten King and Stormtalon the Thunder Roc. Red circles warn where attacks land, and they get STAGGERED after big attacks (+50% damage taken)', 'Call your vehicle anywhere on the map when no monster is within 40 m, not just at the castle', 'Shift + mouse wheel in command view scrolls through the tower strikes', 'The Missile READY tag moved down so the pickup slots no longer cover it'] },
   { v: '2.5', d: 'Dec 13, 2026', items: ['One player level for your whole account (shown on the home screen and HUD) instead of a level per race and class', 'Fix: after closing the pause menu, market or any other screen, the mouse no longer comes loose from the crosshair. If the browser needs a click first, the game says "Click to resume aiming"'] },
   { v: '2.4', d: 'Dec 13, 2026', items: ['Mind-bent monsters (Mindbender E) are no longer targeted by your towers, barracks knights or command strikes'] },
