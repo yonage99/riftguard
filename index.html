@@ -5601,7 +5601,7 @@ function cmdUpdate(dt) {
   CMD.uiT = (CMD.uiT || 0) - dt; if (CMD.uiT <= 0) { CMD.uiT = .5; renderCmdUI(); }
 }
 function renderCmdUI() {
-  const L = ultTowers(); let h = `<div class="cmdh">⚜ Command Center <small>WASD pan · wheel zoom · 1-9 pick · click the map to strike · F / Esc leave</small></div>`;
+  const L = ultTowers(); let h = `<div class="cmdh">⚜ Command Center <small>WASD pan · wheel zoom · 1-9 / ↑↓ / Tab pick a strike · click the map to strike · F / Esc leave</small></div>`;
   if (!L.length) h += `<div class="cmdn">No ultimates yet. Upgrade a tower to level 3 and <b>specialize</b> it: each specialized tower unlocks a map-wide strike.</div>`;
   L.forEach((t, i) => { const U = ULTS[t.type], c = ultCd(t); h += `<div class="cmdr ${i === CMD.sel ? 'on' : ''} ${c > 0 ? 'cd' : ''}" data-cs="${i}"><span class="k2">${i + 1}</span><b>${U.i} ${U.n}</b><small>${esc(specOf(t) ? specOf(t).name : TOWERS[t.type].name)} · ${U.d}</small><i>${c > 0 ? Math.ceil(c) + 's' : 'READY'}</i></div>`; });
   const tw = [...TW.values()].map(t => ({ t, f: towerHpRatio(t) })).sort((a, b) => a.f - b.f);
@@ -9463,7 +9463,7 @@ const SUBS = {
   necro: { base: 'mage', name: 'Necromancer', icon: '💀', role: 'Death caster', hp: 95, desc: 'Grave bolts fuelled by mana. <b>Q</b> Raise Dead: 3 skeletons fight beside you. <b>E</b> Soul Drain: rip the life out of a foe and keep it.', passive: 'Soul Harvest: +6% lifesteal on everything.', ab: [{ n: 'Raise Dead', i: '💀', cd: 16 }, { n: 'Soul Drain', i: '🩸', cd: 8 }], pri: 'Grave Bolt' },
   mind: { base: 'mage', name: 'Mindbender', icon: '🧠', role: 'Healer & charmer', hp: 100, desc: 'The team healer. <b>Q</b> Healing Wave: heals you and every ally near you. <b>E</b> Mindbend: turn a monster (not players or heroes) to fight for you for 12s.', passive: 'Empath: healing +40%, +25% mana regen.', ab: [{ n: 'Healing Wave', i: '💚', cd: 12 }, { n: 'Mindbend', i: '🌀', cd: 18 }], pri: 'Psi Bolt' },
   elem: { base: 'mage', name: 'Elementalist', icon: '🌪', role: 'Storm caller', hp: 90, desc: 'Master of the elements. <b>Q</b> Meteor: calls a burning rock down on your aim point. <b>E</b> Frost Nova: freezes everything around you.', passive: 'Attunement: +15% ability damage.', ab: [{ n: 'Meteor', i: '☄', cd: 11 }, { n: 'Frost Nova', i: '❄', cd: 9 }], pri: 'Elemental Bolt' },
-  ninja: { base: 'rogue', name: 'Ninja', icon: '🥷', role: 'Shadow assassin', hp: 90, speed: 8.6, desc: 'Fast, silent, deadly. <b>Q</b> Shuriken Storm: a fan of 8 throwing stars. <b>E</b> Shadow Step: vanish and reappear behind your target with a guaranteed crit.', passive: 'Silent Killer: +10% critical chance.', ab: [{ n: 'Shuriken Storm', i: '✴', cd: 7 }, { n: 'Shadow Step', i: '🌑', cd: 10 }], pri: 'Twin Crossbows' },
+  ninja: { base: 'rogue', name: 'Ninja', icon: '🥷', role: 'Shadow assassin', hp: 90, speed: 8.6, desc: 'Fast, silent, deadly. <b>Q</b> Shuriken Storm: a fan of 8 throwing stars. <b>E</b> Assassinate: vanish and reappear behind your target with a guaranteed crit. <b>Shift</b> Shadow Step dash.', passive: 'Silent Killer: +10% critical chance.', ab: [{ n: 'Shuriken Storm', i: '✴', cd: 7 }, { n: 'Assassinate', i: '🗡', cd: 10 }], pri: 'Twin Crossbows' },
   aether: { base: 'barbarian', name: 'Aetherblade', icon: '⚔', role: 'Blade of the Aether', hp: 150, desc: 'A warrior-mystic with a blade of light. <b>Q</b> Force Push: hurl everything in front of you back. <b>E</b> Aether Dash: slash through a line of foes and deflect damage for 3s.', passive: 'Deflection: 20% chance to deflect a hit completely.', ab: [{ n: 'Force Push', i: '🌊', cd: 8 }, { n: 'Aether Dash', i: '💫', cd: 10 }], pri: 'Aether Blade' },
 };
 const SUB_KEYS = ['name', 'icon', 'role', 'desc', 'passive', 'ab', 'hp', 'speed', 'pri'];
@@ -10065,9 +10065,35 @@ window.__rg.LOOT = LOOT; window.__rg.hostDropLoot = hostDropLoot; window.__rg.us
 const hurtMe0bt = hurtMe;
 hurtMe = function (amt, src, fall, by) { if (ME.manned >= 0 && !fall && amt > 0) amt *= .25; return hurtMe0bt(amt, src, fall, by); };
 
+// ================= command view: scroll through any number of strikes =================
+// mouse wheel over the strike list, ↑/↓ arrows or Tab / Shift+Tab move the selection; the list scrolls to keep it in view
+function cmdSelMove(dir) { const n = ultTowers().length; if (!n) return; CMD.sel = ((CMD.sel + dir) % n + n) % n; Snd.play('ui'); renderCmdUI(); }
+const renderCmdUI1bt = renderCmdUI;
+renderCmdUI = function () {
+  const r = renderCmdUI1bt.apply(this, arguments); const ui = $('cmdUI'); if (!ui) return r; const rows = [...ui.querySelectorAll('.cmdr')]; if (!rows.length) return r;
+  const box = document.createElement('div'); box.id = 'cmdList'; box.style.cssText = 'max-height:min(46vh,380px);overflow-y:auto;margin:2px 0 4px;padding-right:2px';
+  rows[0].before(box); rows.forEach(x => box.appendChild(x));
+  if (rows.length > 6) box.insertAdjacentHTML('beforebegin', `<div class="cmdn" style="font-size:11.5px;opacity:.8">${rows.length} strikes — scroll the list or use ↑/↓ (Tab) to pick</div>`);
+  const on = rows[CMD.sel]; if (on) box.scrollTop = Math.max(0, on.offsetTop - box.offsetTop - box.clientHeight / 2 + on.offsetHeight / 2);
+  return r;
+};
+document.addEventListener('wheel', e => { if (!ME.cmd) return; const ui = $('cmdUI'); if (!ui || !ui.contains(e.target)) return; e.preventDefault(); cmdSelMove(e.deltaY > 0 ? 1 : -1); }, { passive: false });
+const cmdKey1bt = cmdKey;
+cmdKey = function (code) {
+  if (ME.menuSpot < 0) {
+    if (code === 'ArrowDown' || code === 'Tab' && !keys.ShiftLeft) { cmdSelMove(1); return; }
+    if (code === 'ArrowUp' || code === 'Tab' && keys.ShiftLeft) { cmdSelMove(-1); return; }
+    if (code === 'Digit0') { if (ultTowers().length >= 10) { CMD.sel = 9; Snd.play('ui'); renderCmdUI(); } return; }
+  }
+  return cmdKey1bt(code);
+};
+
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
+  { v: '2.2', d: 'Dec 13, 2026', items: [
+    'Command Center: scroll through any number of strikes (mouse wheel over the list, ↑/↓ or Tab)',
+    'Ninja: E is now Assassinate, so it no longer shares a name with the Shift Shadow Step dash'] },
   { v: '2.1', d: 'Dec 13, 2026', items: [
     'Pickup slots: carry up to 4 crate items (rocket launchers, airstrikes…). Arrow keys choose the active slot (↑ → ↓ ←), C uses it',
     'Mana reloads like a clip: press R (or run dry) for a quick full refill',
