@@ -55,7 +55,7 @@ body.hub #xhair,body.hub #hitm,body.cmd #prompt,body.cmd #xhair,body.cmd #tip,bo
 .hbar{display:grid;grid-template-columns:160px 1fr 50px;gap:8px;align-items:center;font-size:13px;margin:3px 0}.hbar i{height:9px;background:rgba(255,255,255,.07);border-radius:5px;overflow:hidden}.hbar em{display:block;height:100%;background:linear-gradient(90deg,#c98a2a,#ffd560)}.hbar b{text-align:right}
 .htbl{width:100%;border-collapse:collapse;font-size:12.5px}.htbl th,.htbl td{padding:4px 6px;text-align:right;border-bottom:1px solid rgba(255,255,255,.06)}.htbl th{color:#9a8f7a;font-weight:600}
 #cmdUI{position:fixed;left:14px;top:70px;width:min(380px,44vw);padding:10px;border-radius:10px;background:rgba(14,11,8,.86);border:1px solid rgba(232,193,114,.4);color:#e8dcc0;z-index:30}#cmdUI .cmdh{font-family:Cinzel,serif;font-size:17px;color:#ffd560;margin-bottom:6px}#cmdUI .cmdh small{display:block;font-family:inherit;font-size:11px;color:#a89c86}#cmdUI .cmdr{display:grid;grid-template-columns:24px 1fr auto;gap:2px 8px;align-items:center;padding:6px 8px;margin:4px 0;border-radius:7px;border:1px solid rgba(255,255,255,.1);cursor:pointer}#cmdUI .cmdr small{grid-column:2/4;font-size:11px;color:#a89c86}#cmdUI .cmdr i{font-style:normal;color:#9fe89f;font-weight:700}#cmdUI .cmdr.cd i{color:#a89c86}#cmdUI .cmdr.on{border-color:#ffd560;background:rgba(255,213,96,.12)}#cmdUI .cmdn{font-size:13px;color:#cfc3a8}
-#missHud{position:fixed;right:18px;bottom:150px;padding:5px 10px;border-radius:6px;background:rgba(10,8,6,.6);color:#a89c86;font-size:12.5px;font-weight:600;pointer-events:none}#missHud.ready{color:#ffd560;box-shadow:0 0 10px rgba(255,180,60,.35)}#missHud kbd{font-size:10.5px;padding:1px 5px;border:1px solid #6a5e48;border-radius:4px;margin-left:4px}body.hub #missHud{display:none}
+#missHud{position:fixed;right:18px;bottom:114px;padding:5px 10px;border-radius:6px;background:rgba(10,8,6,.6);color:#a89c86;font-size:12.5px;font-weight:600;pointer-events:none}#missHud.ready{color:#ffd560;box-shadow:0 0 10px rgba(255,180,60,.35)}#missHud kbd{font-size:10.5px;padding:1px 5px;border:1px solid #6a5e48;border-radius:4px;margin-left:4px}body.hub #missHud{display:none}
 .opt{padding:8px 4px;border:1px solid rgba(255,255,255,.12);border-radius:6px;background:rgba(255,255,255,.04);text-align:center;font-size:12.5px;font-weight:600;transition:.12s}
 .opt .ic{display:block;font-size:20px;margin-bottom:2px}
 .opt:hover{border-color:var(--gold2)}
@@ -10134,9 +10134,451 @@ damageEnemy = function (e, amt, by, opts) { if (e && e.charm > 0 && (by === 'tw'
 const updateHUD2bt = updateHUD;
 updateHUD = function (dt) { const r = updateHUD2bt(dt); const el = document.getElementById('clickAim'); if (el && el.style.display !== 'none' && (locked || uiBlocking() || !$('pause').classList.contains('hidden') || G.state !== 'play')) el.style.display = 'none'; return r; };
 
+// ================= MECHS: earned with on-foot kills, called down from orbit =================
+const MECH_KILLS = 30;      // on-foot kills to charge the mech meter
+const MECH_POWER = 120;     // seconds of power after landing
+const MECHS = {
+  prime: { n: 'Vanguard Prime', i: '🛡', col: '#c8202a', col2: '#1f4fa8', glow: '#7fd8ff', hp: 7000, spd: 11, armor: .35, scale: 1,
+    d: 'The leader. Ion Blaster, Energon Axe, heals itself and hits harder with Rally, and ends fights with Matrix Nova.',
+    w: { lmb: 'Ion Blaster', rmb: 'Energon Axe', q: 'Rally Matrix', e: 'Matrix Nova' }, cd: { rmb: 1.1, q: 18, e: 28 } },
+  stinger: { n: 'Stinger', i: '🐝', col: '#f2c21a', col2: '#1c1c1e', glow: '#ffe14a', hp: 4800, spd: 17, armor: .2, scale: .85,
+    d: 'The fast scout. Twin Stingers, a Shock Sting that stuns, a lightning dash, and a Hive Swarm of seeker missiles.',
+    w: { lmb: 'Twin Stingers', rmb: 'Shock Sting', q: 'Scout Dash', e: 'Hive Swarm' }, cd: { rmb: 4, q: 5, e: 22 } },
+  bastion: { n: 'Bastion', i: '🧱', col: '#4c5058', col2: '#b0381a', glow: '#ff8a3a', hp: 9500, spd: 8.5, armor: .45, scale: 1.15,
+    d: 'The heavy. Wrist Cannons, a Mortar Barrage, an Iron Wall shield, and Ground Breaker, a leaping slam.',
+    w: { lmb: 'Wrist Cannons', rmb: 'Mortar Barrage', q: 'Iron Wall', e: 'Ground Breaker' }, cd: { rmb: 5, q: 16, e: 26 } },
+  mender: { n: 'Mender', i: '⚕', col: '#e8e8ea', col2: '#c8202a', glow: '#7dff8a', hp: 6000, spd: 12, armor: .3, scale: 1,
+    d: 'The medic. Pulse Cannon, a Repair Beam that heals your mech and your towers, a Repair Field, and a Drone Swarm.',
+    w: { lmb: 'Pulse Cannon', rmb: 'Repair Beam (hold)', q: 'Repair Field', e: 'Drone Swarm' }, cd: { rmb: 0, q: 20, e: 28 } },
+};
+const MECH_IDS = Object.keys(MECHS);
+for (const id of MECH_IDS) {
+  const k = 'mech_' + id, D = MECHS[id]; VEH_KEYS.push(k); VEHD[k] = { hp: D.hp, name: D.n };
+  VPT[k] = { hr: 0, headY: -99, bodyY: 4 * D.scale, br: 2.6 * D.scale, h: 7.5 * D.scale, r: 2.2 * D.scale, armor: D.armor, spd: 0 };
+  VEH_ICON[k] = D.i;
+}
+const isMech = t => typeof t === 'string' && t.startsWith('mech_');
+const MECHST = { k: 0, lastKills: 0, pick: false, ready: false };
+
+function buildMechModel(id) {
+  const D = MECHS[id], g = new THREE.Group(), body = new THREE.Group(); g.add(body); body.scale.setScalar(D.scale);
+  const c1 = M(D.col, { metalness: .5, roughness: .45 }), c2 = M(D.col2, { metalness: .55, roughness: .4 }), dk = M('#2a2c31', { metalness: .7, roughness: .4 }), gl = E(D.glow, 3);
+  const hips = new THREE.Group(); hips.position.y = 4; body.add(hips); box(1.8, .6, 1, dk, 0, 0, 0, hips);
+  const legs = [];
+  for (const s of [-1, 1]) {
+    const L = new THREE.Group(); L.position.set(s * .8, 0, 0); hips.add(L); box(.8, 1.9, .9, c2, 0, -.95, 0, L);
+    const K = new THREE.Group(); K.position.y = -1.9; L.add(K); box(.7, 1.9, .8, c1, 0, -.95, .05, K); box(.95, .35, 1.5, dk, 0, -1.95, .2, K); box(.5, .5, .2, gl, 0, 0, .48, K, false);
+    L.knee = K; legs.push(L);
+  }
+  const tor = new THREE.Group(); tor.position.y = .3; hips.add(tor);
+  box(2.5, 1.7, 1.5, c1, 0, 1.25, 0, tor); box(2.0, .9, 1.3, c2, 0, .3, 0, tor);
+  const head = new THREE.Group(); head.position.set(0, 2.45, 0); tor.add(head); box(.75, .75, .75, c2, 0, 0, 0, head); box(.6, .15, .05, gl, 0, .08, .39, head, false);
+  const arms = [], mz = [];
+  for (const s of [-1, 1]) {
+    box(.85, .65, 1, c1, s * 1.6, 1.85, 0, tor);
+    const A = new THREE.Group(); A.position.set(s * 1.65, 1.6, 0); tor.add(A); box(.6, 1.3, .6, c2, 0, -.6, 0, A);
+    const F = new THREE.Group(); F.position.y = -1.3; F.rotation.x = -1.2; A.add(F); box(.7, 1.3, .75, c1, 0, -.6, 0, F);
+    const m = new THREE.Group(); m.position.set(0, -1.6, 0); F.add(m); mz.push(m); arms.push(A); A.fore = F;
+  }
+  const barrel = (F, r, len, col) => { const b = cyl(r, r, len, 8, col || dk, 0, -1.3 - len / 2 + .3, 0, F); return b; };
+  if (id === 'prime') {
+    for (const s of [-1, 1]) { box(.45, .5, .08, E('#9fe6ff', 1.6), s * .6, 1.4, .77, tor, false); box(.12, .55, .15, c2, s * .42, .45, 0, head); }
+    box(1.6, .2, .3, M('#d8dde4', { metalness: .9, roughness: .2 }), 0, .9, .74, tor);
+    barrel(arms[1].fore, .26, 1.4); box(.1, 1.1, .7, E('#ff9a3a', 2.2), 0, -1.7, 0, arms[0].fore, false);
+  } else if (id === 'stinger') {
+    for (const s of [-1, 1]) { const w = box(.9, 1.3, .12, c1, s * 1.05, 1.6, -.95, tor); w.rotation.set(-.3, s * .5, s * .2); box(.12, .3, .12, c2, s * .25, .55, 0, head); for (let i = 0; i < 2; i++) box(.72, .12, .82, c2, 0, -.3 - i * .45, 0, legs[(s + 1) / 2].knee); }
+    for (const a of arms) { barrel(a.fore, .14, 1.0, M('#222')); barrel(a.fore, .14, 1.0, M('#222')).position.x = .22; }
+  } else if (id === 'bastion') {
+    for (const s of [-1, 1]) { const t = cyl(.32, .32, 1.6, 8, dk, s * .7, 2.4, -.7, tor); t.rotation.x = -.5; box(1.05, .8, 1.2, c2, s * 1.6, 2.15, 0, tor); }
+    for (const a of arms) { barrel(a.fore, .34, 1.2); }
+  } else if (id === 'mender') {
+    for (const s of [-1, 1]) { box(.5, .14, .06, c2, s * 1.6, 2.0, .52, tor, false); box(.14, .5, .06, c2, s * 1.6, 2.0, .52, tor, false); }
+    box(1.4, .9, .5, c2, 0, 1.4, -.95, tor); barrel(arms[1].fore, .24, 1.2); sph(.32, E('#7dff8a', 3), 0, -1.75, 0, arms[0].fore, false);
+  }
+  return { g, body, legs, turret: tor, arms, head, mz, hips, mech: id };
+}
+const vehModel00m = vehModel0;
+vehModel0 = function (type, acc) { return isMech(type) ? buildMechModel(type.slice(5)) : vehModel00m(type, acc); };
+
+// ---------- meter ----------
+function mechCanEarn() { return ME.alive && !ME.inVeh && ME.manned < 0 && !ME.cmd; }
+function mechModeOk() { return G.state === 'play' && !isHub() && !isVMode(); }
+function mechMeterTick() {
+  if (ME.kills < MECHST.lastKills) MECHST.lastKills = ME.kills;
+  const dk = ME.kills - MECHST.lastKills; MECHST.lastKills = ME.kills;
+  if (dk > 0 && mechCanEarn() && !(ME.veh && isMech(ME.veh.type)) && MECHST.k < MECH_KILLS) {
+    MECHST.k = Math.min(MECH_KILLS, MECHST.k + dk);
+    if (MECHST.k >= MECH_KILLS && !MECHST.ready) { MECHST.ready = true; centerMsg('⚡ MECH READY', 'Hold V to call down your mech'); Snd.play('win'); }
+  }
+}
+function mechPickOpen(on) {
+  MECHST.pick = on; let el = $('mechPick');
+  if (!el) { el = document.createElement('div'); el.id = 'mechPick'; el.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:60;display:none;gap:10px;font-family:system-ui,sans-serif'; document.body.appendChild(el); }
+  if (!on) { el.style.display = 'none'; return; }
+  el.innerHTML = MECH_IDS.map((id, i) => { const D = MECHS[id]; return `<div data-mk="${id}" style="width:190px;background:rgba(14,16,24,.92);border:2px solid ${D.col};border-radius:12px;padding:10px;color:#eee;cursor:pointer"><div style="font:700 13px system-ui;color:#ffd36b">${i + 1}</div><div style="font-size:30px">${D.i}</div><div style="font:700 16px system-ui">${D.n}</div><div style="font-size:12px;opacity:.85;margin:4px 0">${D.d}</div><div style="font-size:11px;opacity:.7">LMB ${D.w.lmb} · RMB ${D.w.rmb}<br>Q ${D.w.q} · E ${D.w.e}<br>Hull ${D.hp}</div></div>`; }).join('') + '<div style="position:absolute;top:-34px;left:0;right:0;text-align:center;color:#fff;font:700 18px system-ui;text-shadow:0 2px 4px #000">CHOOSE YOUR MECH — press 1-4 (V or Esc to cancel)</div>';
+  el.style.display = 'flex'; el.querySelectorAll('[data-mk]').forEach(c => c.onclick = () => callMech(c.dataset.mk));
+}
+function callMech(id) {
+  mechPickOpen(false); if (!MECHST.ready || !mechModeOk()) return;
+  if (!ME.alive || ME.inVeh || ME.manned >= 0) { flashCenterSmall('Get out on foot to call your mech'); Snd.play('deny'); return; }
+  const D = MECHS[id], type = 'mech_' + id;
+  if (ME.veh && !isMech(ME.veh.type)) { scene.remove(ME.veh.m.g); ME.vehPrev = ME.veh; }
+  const m = vehModel(type, PROF.accent, false); m.g.rotation.order = 'YXZ'; scene.add(m.g);
+  _fw.set(-Math.sin(ME.yaw), 0, -Math.cos(ME.yaw));
+  const pos = V3(ME.pos.x + _fw.x * 7, 0, ME.pos.z + _fw.z * 7); const gy = heightAt(pos.x, pos.z); pos.y = gy + 90;
+  const hp = Math.round(D.hp * (1 + .1 * (G.wave || 0) / 5));
+  ME.veh = { type, m, pos, yaw: ME.yaw + Math.PI, pitch: 0, roll: 0, speed: 0, side: 0, vy: -70, hp, maxHp: hp, fireCd: 0, rocketCd: 0, gun: 0, ramCd: new Map(), mech: id, drop: true, power: MECH_POWER, cds: { rmb: 0, q: 0, e: 0, dash: 0 }, step: 0, mvx: 0, mvz: 0 };
+  MECHST.k = 0; MECHST.ready = false;
+  mechWarn(V3(pos.x, gy, pos.z), 7, 1.3, '#7fd8ff');
+  centerMsg(`${D.i} ${D.n.toUpperCase()}`, 'Standby for mechfall!'); Snd.play('horn'); feed(`⚡ <b>${esc(PROF.name)}</b> called down ${D.n}!`);
+  if (G.online && G.isHost) Net.bcast({ t: 'feed', h: `⚡ <b>${esc(PROF.name)}</b> called down ${D.n}!` });
+}
+function mechEnd(reason) {
+  const v = ME.veh; if (!v || !isMech(v.type)) return; const p = v.pos.clone();
+  const was = ME.inVeh; ME.inVeh = false; Snd.engine(false); scene.remove(v.m.g); ME.veh = null;
+  fxExplosion(V3(p.x, p.y + 3, p.z), 9); fxSlam(p, 12); shake(.6); Snd.play('vboom'); sendFx({ k: 'boom', p: pv(V3(p.x, p.y + 3, p.z)), r: 12, kind: 'fire' });
+  explodeAt(V3(p.x, p.y + 1, p.z), 12, 700, { stun: 1 }, 'fire', false);
+  if (was) { ME.pos.set(p.x + 4, heightAt(p.x + 4, p.z), p.z); ME.vel.set(0, 10, 0); if (ME.vm) ME.vm.g.visible = true; }
+  if (ME.vehPrev) { ME.veh = ME.vehPrev; ME.vehPrev = null; scene.add(ME.veh.m.g); }
+  centerMsg(reason === 'power' ? 'MECH POWER DEPLETED' : 'MECH DESTROYED', 'Its core went critical — kill 30 more on foot to call another');
+}
+const destroyVehicle0m = destroyVehicle;
+destroyVehicle = function () { if (ME.veh && isMech(ME.veh.type)) return mechEnd('dead'); return destroyVehicle0m(); };
+const toggleVehicle0m = toggleVehicle;
+toggleVehicle = function () {
+  const v = ME.veh;
+  if (v && isMech(v.type) && !ME.inVeh) {
+    if (v.drop) { flashCenterSmall('Your mech is still dropping…'); return; }
+    if (Math.hypot(v.pos.x - ME.pos.x, v.pos.z - ME.pos.z) < 9) { enterVehicle(); return; }
+    flashCenterSmall(`Your mech is waiting — walk back to it and press F (${Math.ceil(v.power)}s of power left)`); Snd.play('deny'); return;
+  }
+  if (ME.alive && !ME.inVeh && !isHub() && !isVMode() && !(ME.vehCd > 0) && !(v && Math.hypot(v.pos.x - ME.pos.x, v.pos.z - ME.pos.z) < 7) && !foreignVehicleNear() && !nearBay()) {
+    flashCenterSmall('Monsters too close — get 40 m away from them (or go back to the castle) to call your vehicle'); Snd.play('deny'); return;
+  }
+  return toggleVehicle0m();
+};
+const vehNearForF0m = vehNearForF;
+vehNearForF = function () { const v = ME.veh; if (v && isMech(v.type) && !v.drop && Math.hypot(v.pos.x - ME.pos.x, v.pos.z - ME.pos.z) < 9) return true; return vehNearForF0m(); };
+const enterVehicle0m = enterVehicle;
+enterVehicle = function () { const r = enterVehicle0m(); if (ME.veh && isMech(ME.veh.type)) { Snd.engine(false); feed(`${MECHS[ME.veh.mech].i} ${MECHS[ME.veh.mech].n} — F to get out`, true); } return r; };
+const vwCanUse0m = vwCanUse;
+vwCanUse = function () { if (ME.veh && isMech(ME.veh.type)) return false; return vwCanUse0m(); };
+const foreignVehicleNear0m = foreignVehicleNear;
+foreignVehicleNear = function () { const p = foreignVehicleNear0m(); return p && isMech(VEH_KEYS[p.veh[0]]) ? null : p; };
+
+// you can call your normal vehicle anywhere as long as no monster is close
+const nearBay0m = nearBay;
+nearBay = function () {
+  if (nearBay0m()) return true;
+  for (const e of hostiles()) { if (e.dead || e.wild) continue; if (Math.hypot(e.pos.x - ME.pos.x, e.pos.z - ME.pos.z) < 40) return false; }
+  return true;
+};
+
+// ---------- piloting ----------
+function mechDmgMul(v) { return v.rally > G.time ? 1.5 : 1; }
+function mechShot(st, p, speed, dmg, col, kind = 'bolt', splash = 0) {
+  const dir = p.clone().sub(st).normalize(); const v = ME.veh, mul = v ? mechDmgMul(v) : 1;
+  spawnProj({ kind, col, pos: st, vel: dir.clone().multiplyScalar(speed), life: 3, rad: .5, onHit: (e, hp, head) => {
+    if (splash) explodeAt(hp, splash, dmg * mul, { stun: .2 }, 'fire', false); else if (e) hitEnemy(e, dmg * mul, { head, headMul: 1.4, pos: hp, eff: { magic: true } });
+    burst(hp, 8, col === '#ffe14a' ? COLS.fire2 : COLS.cyan, 4, .3, .4); } });
+  sendFx({ k: 'pp', kind, p: pv(st), v: pv(dir.multiplyScalar(speed)), g: 0, c: col });
+}
+function mechBeamHits(a, b, r, n) { const d = b.clone().sub(a), L = d.length() || 1; d.divideScalar(L); const out = [];
+  for (const e of hostiles()) { if (e.dead || e.charm > 0) continue; const c = V3(e.pos.x, e.pos.y + e.T.bodyY, e.pos.z).sub(a); const t = clamp(c.dot(d), 0, L); if (c.addScaledVector(d, -t).length() < r + e.T.r) out.push(e); if (out.length >= n) break; } return out; }
+function mechTargets(c, r, n) { return hostiles().filter(e => !e.dead && !(e.charm > 0) && e.pos.distanceTo(c) < r).sort((a, b) => a.pos.distanceTo(c) - b.pos.distanceTo(c)).slice(0, n); }
+function mechHealTowers(c, r, frac) { if (G.online && !G.isHost) return 0; let n = 0; for (const t of TW.values()) { if (Math.hypot(t.s.x - c.x, t.s.z - c.z) > r) continue; const mx = towerMaxHp(t); if ((t.hp ?? mx) < mx) { t.hp = Math.min(mx, (t.hp ?? mx) + mx * frac); n++; } } return n; }
+function updateMech(v, dt) {
+  const D = MECHS[v.mech], m = v.m, S = D.scale;
+  v.power -= dt; if (v.power <= 0) { mechEnd('power'); return; }
+  for (const k in v.cds) v.cds[k] -= dt; v.fireCd -= dt;
+  if (v.drop) return; // still falling (handled in mechWorldTick)
+  const cy = ME.yaw + Math.PI, fx = Math.sin(cy), fz = Math.cos(cy), rx = -Math.cos(cy), rz = Math.sin(cy);
+  const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+  let mx = fx * f + rx * s, mz = fz * f + rz * s; const ml = Math.hypot(mx, mz); if (ml > 0) { mx /= ml; mz /= ml; }
+  const dash = v.dashT > 0; v.dashT = (v.dashT || 0) - dt;
+  if ((keys.ShiftLeft || keys.ShiftRight) && v.cds.dash <= 0 && !dash) { v.cds.dash = 3; v.dashT = .35; v.dashDir = ml ? [mx, mz] : [fx, fz]; Snd.play('dash'); shake(.15); }
+  const sp = D.spd * (v.wall > G.time ? .6 : 1);
+  const tvx = dash ? v.dashDir[0] * sp * 3.2 : mx * sp, tvz = dash ? v.dashDir[1] * sp * 3.2 : mz * sp;
+  const k = Math.min(1, dt * (dash ? 12 : 6)); v.mvx = lerp(v.mvx, tvx, k); v.mvz = lerp(v.mvz, tvz, k);
+  v.pos.x += v.mvx * dt; v.pos.z += v.mvz * dt; collide(v.pos, 2 * S, 6 * S); mapClamp(v.pos, 4);
+  const gy = heightAt(v.pos.x, v.pos.z); v.vy -= 30 * dt;
+  if (keys.Space && (v.jet ?? 1) > 0) { v.vy = Math.max(v.vy, 9); v.jet = (v.jet ?? 1) - dt * .7; if (Math.random() < dt * 30) burst(V3(v.pos.x, v.pos.y + 1, v.pos.z), 2, COLS.fire2, 3, .3, .5); }
+  v.pos.y += v.vy * dt; if (v.pos.y <= gy) { if (v.vy < -22) { fxSlam(v.pos, 6); shake(.3); explodeAt(V3(v.pos.x, gy + .5, v.pos.z), 6, 150, { stun: .5 }, 'fire', false); } v.pos.y = gy; v.vy = 0; v.jet = Math.min(1, (v.jet ?? 1) + dt * .5); }
+  const spd = Math.hypot(v.mvx, v.mvz); if (spd > 1) v.yaw += angDiff(v.yaw, Math.atan2(v.mvx, v.mvz)) * Math.min(1, dt * 6); else v.yaw += angDiff(v.yaw, cy) * Math.min(1, dt * 2);
+  v.step += spd * dt * .55 / S; const sw = Math.sin(v.step) * Math.min(1, spd / 6) * .55;
+  m.legs[0].rotation.x = sw; m.legs[1].rotation.x = -sw; m.legs[0].knee.rotation.x = Math.max(0, -sw) * 1.2; m.legs[1].knee.rotation.x = Math.max(0, sw) * 1.2;
+  m.body.position.y = Math.abs(Math.cos(v.step)) * .18 * Math.min(1, spd / 6);
+  if (spd > 3 && Math.floor(v.step / Math.PI) !== v.lastStep) { v.lastStep = Math.floor(v.step / Math.PI); Snd.play('slam', v.pos, .25); shake(.05);
+    for (const e of hostiles()) if (!e.dead && !e.T.flying && !(e.charm > 0) && Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z) < 2.6 * S) hitEnemy(e, 90, { melee: true, eff: { stun: .3 } }); }
+  m.turret.rotation.y = angDiff(0, cy - v.yaw); for (const a of m.arms) a.rotation.x = clamp(-ME.pitch, -.7, .9);
+  m.g.position.copy(v.pos); m.g.rotation.set(0, v.yaw, 0);
+  if (v.wallFx) v.wallFx.visible = v.wall > G.time;
+  vehicleCamera(v, 14 * S, 7.5 * S);
+  mechWeapons(v, D, m, dt);
+  ME.vel.set(v.mvx, v.vy, v.mvz); ME.pos.copy(v.pos);
+}
+function mechMuz(m, i) { return m.mz[i % m.mz.length].getWorldPosition(V3()); }
+function mechWeapons(v, D, m, dt) {
+  const id = v.mech, C = D.cd, mul = mechDmgMul(v); let { p } = vehAimPoint(320); { const dx = p.x - v.pos.x, dz = p.z - v.pos.z, dd = Math.hypot(dx, dz); if (dd > 70) { p = V3(v.pos.x + dx / dd * 70, 0, v.pos.z + dz / dd * 70); p.y = heightAt(p.x, p.z); } }
+  // ---- left mouse: main gun ----
+  if (mouse.l && v.fireCd <= 0) {
+    if (id === 'prime') { v.fireCd = .14; mechShot(mechMuz(m, 1), p, 170, 62, '#7fd8ff'); Snd.play('plasma'); flashLight(mechMuz(m, 1), '#7fd8ff', 20, .05); }
+    else if (id === 'stinger') { v.fireCd = .065; v.gun ^= 1; mechShot(mechMuz(m, v.gun), p, 190, 28, '#ffe14a'); Snd.play('plasma'); }
+    else if (id === 'bastion') { v.fireCd = .32; v.gun ^= 1; mechShot(mechMuz(m, v.gun), p, 120, 115, '#ff8a3a', 'rocket', 4.5); Snd.play('cannon'); shake(.08); }
+    else { v.fireCd = .2; mechShot(mechMuz(m, 1), p, 160, 72, '#7dff8a'); Snd.play('plasma'); }
+  }
+  // ---- right mouse ----
+  if (id === 'mender') {
+    if (mouse.r) { v.beam = (v.beam || 0) - dt; const a = mechMuz(m, 0); if (v.beam <= 0) { v.beam = .1; fxTracer(a, p, '#7dff8a', .12, .1); sendFx({ k: 'tr', a: pv(a), b: pv(p), c: '#7dff5a' });
+        for (const e of mechBeamHits(a, p, 3.5, 3)) hitEnemy(e, 14 * mul, { abil: true, eff: { magic: true } });
+        v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .006); mechHealTowers(p, 7, .012); } }
+  } else if (mouse.r && v.cds.rmb <= 0) {
+    v.cds.rmb = C.rmb;
+    if (id === 'prime') { const c = V3(v.pos.x + Math.sin(v.yaw) * 5, v.pos.y, v.pos.z + Math.cos(v.yaw) * 5); for (const e of mechTargets(c, 9, 20)) { const dx = e.pos.x - v.pos.x, dz = e.pos.z - v.pos.z, d = Math.hypot(dx, dz) || 1; hitEnemy(e, 420 * mul, { melee: true, eff: { kb: [dx / d * 3, dz / d * 3], stun: .6 } }); }
+      fxSlam(c, 9); sendFx({ k: 'slam', p: pv(c), r: 9 }); Snd.play('slam'); shake(.35); m.arms[0].rotation.x = -1.6; }
+    else if (id === 'stinger') { const st = mechMuz(m, 0), dir = p.clone().sub(st).normalize();
+      spawnProj({ kind: 'bolt', col: '#9fe6ff', pos: st, vel: dir.clone().multiplyScalar(120), life: 3, rad: .7, onHit: (e, hp) => { explodeAt(hp, 7, 160 * mul, { stun: 3 }, 'arcane', true); } });
+      sendFx({ k: 'pp', kind: 'bolt', p: pv(st), v: pv(dir.multiplyScalar(120)), g: 0, c: '#9fe6ff' }); Snd.play('zap'); }
+    else if (id === 'bastion') { const a = V3(v.pos.x, v.pos.y + 8, v.pos.z);
+      const mt = mechTargets(p, 16, 8); for (let i = 0; i < 8; i++) { const t = mt[i % Math.max(1, mt.length)]; const b = t ? V3(t.pos.x + rand(-1.5, 1.5), 0, t.pos.z + rand(-1.5, 1.5)) : V3(p.x + rand(-7, 7), 0, p.z + rand(-7, 7)); b.y = heightAt(b.x, b.z); const dur = 1 + i * .08;
+        spawnTween('cannon', a, b, dur, 10, (q) => explodeAt(q, 6, 170 * mul, { stun: .4 }, 'fire', false)); sendFx({ k: 'tw', kind: 'cannon', a: pv(a), b: pv(b), d: r2(dur), arc: 10 }); }
+      Snd.play('cannon'); shake(.2); }
+  }
+  // ---- Q ----
+  if (keys.KeyQ && v.cds.q <= 0) {
+    v.cds.q = C.q;
+    if (id === 'prime') { v.rally = G.time + 8; v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .3); const n = mechHealTowers(v.pos, 30, .25); burst(V3(v.pos.x, v.pos.y + 4, v.pos.z), 60, COLS.cyan, 8, .8, .6, { up: 1 }); Snd.play('win'); flashCenterSmall(`🛡 Rally Matrix — +30% hull, +50% damage for 8s${n ? `, ${n} towers repaired` : ''}`); }
+    else if (id === 'stinger') { const fx = Math.sin(ME.yaw + Math.PI), fz = Math.cos(ME.yaw + Math.PI), a = v.pos.clone();
+      for (let i = 0; i < 30; i++) { v.pos.x += fx; v.pos.z += fz; collide(v.pos, 2, 5); } mapClamp(v.pos, 4); v.pos.y = Math.max(v.pos.y, heightAt(v.pos.x, v.pos.z));
+      const b = v.pos.clone(); fxTracer(V3(a.x, a.y + 3, a.z), V3(b.x, b.y + 3, b.z), '#9fe6ff', .3, .3); sendFx({ k: 'tr', a: pv(V3(a.x, a.y + 3, a.z)), b: pv(V3(b.x, b.y + 3, b.z)), c: '#7fd8ff' });
+      for (const e of hostiles()) { if (e.dead || e.charm > 0) continue; const t = clamp(((e.pos.x - a.x) * fx + (e.pos.z - a.z) * fz) / 30, 0, 1); if (Math.hypot(e.pos.x - (a.x + fx * 30 * t), e.pos.z - (a.z + fz * 30 * t)) < 4) hitEnemy(e, 200 * mul, { abil: true, eff: { stun: 1 } }); }
+      Snd.play('blink'); }
+    else if (id === 'bastion') { v.wall = G.time + 6; if (!v.wallFx) { v.wallFx = sph(4.2, new THREE.MeshStandardMaterial({ color: '#ffb36b', transparent: true, opacity: .22, emissive: '#ff8a3a', emissiveIntensity: .8, depthWrite: false }), 0, 3.5, 0, m.g, false); } Snd.play('clang'); flashCenterSmall('🧱 Iron Wall — 80% less damage for 6s'); }
+    else { v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .35); const n = mechHealTowers(v.pos, 30, .3); fxSlam(v.pos, 14); burst(V3(v.pos.x, v.pos.y + 2, v.pos.z), 70, '#7dff8a', 9, .9, .6, { up: 1 }); Snd.play('win'); flashCenterSmall(`⚕ Repair Field — +35% hull${n ? `, ${n} towers repaired` : ''}`); }
+  }
+  // ---- E: ultimate ----
+  if (keys.KeyE && v.cds.e <= 0) {
+    v.cds.e = C.e;
+    if (id === 'prime') { const c = v.pos.clone(); setTimeout(() => { if (!ME.veh) return; explodeAt(V3(c.x, c.y + 1, c.z), 20, 950 * mul, { stun: 1.5 }, 'arcane', true); fxSlam(c, 20); sendFx({ k: 'slam', p: pv(c), r: 20 }); shake(.7); }, 600); burst(V3(c.x, c.y + 4, c.z), 80, COLS.cyan, 3, .6, .7); Snd.play('magic'); flashCenterSmall('🛡 MATRIX NOVA'); }
+    else if (id === 'stinger') { const tg = mechTargets(p, 40, 16); const a = V3(v.pos.x, v.pos.y + 6, v.pos.z);
+      for (let i = 0; i < 16; i++) { const e = tg[i % Math.max(1, tg.length)]; const b = e ? V3(e.pos.x, e.pos.y + e.T.bodyY, e.pos.z) : V3(p.x + rand(-8, 8), p.y, p.z + rand(-8, 8)); const dur = a.distanceTo(b) / 45 + i * .05;
+        spawnTween('rocket', a, b, dur, 4, (q) => explodeAt(q, 4, 150 * mul, { stun: .3 }, 'fire', false)); sendFx({ k: 'tw', kind: 'rocket', a: pv(a), b: pv(b), d: r2(dur), arc: 4 }); }
+      Snd.play('rocket'); flashCenterSmall('🐝 HIVE SWARM'); }
+    else if (id === 'bastion') { v.vy = 22; v.slam = true; Snd.play('dash'); flashCenterSmall('🧱 GROUND BREAKER'); }
+    else { v.drones = G.time + 20; v.droneM = v.droneM || []; if (!v.droneM.length) for (let i = 0; i < 4; i++) { const d = new THREE.Group(); box(.7, .3, .7, M('#e8e8ea', { metalness: .6 }), 0, 0, 0, d); sph(.18, E('#7dff8a', 3), 0, -.2, 0, d, false); scene.add(d); v.droneM.push(d); } Snd.play('blink'); flashCenterSmall('⚕ DRONE SWARM — 20s'); }
+  }
+  if (v.slam && v.vy < 0 && v.pos.y - heightAt(v.pos.x, v.pos.z) < .5) { v.slam = false; const c = v.pos.clone(); explodeAt(V3(c.x, c.y + .5, c.z), 22, 1000 * mul, { stun: 2 }, 'fire', true); fxSlam(c, 22); sendFx({ k: 'slam', p: pv(c), r: 22 }); shake(.8); }
+  if (v.drones > G.time) { v.droneT = (v.droneT || 0) - dt;
+    v.droneM.forEach((d, i) => { d.visible = true; const a = G.time * 2 + i * Math.PI / 2; d.position.set(v.pos.x + Math.cos(a) * 6, v.pos.y + 8 + Math.sin(G.time * 3 + i), v.pos.z + Math.sin(a) * 6); });
+    if (v.droneT <= 0) { v.droneT = .35; const tg = mechTargets(v.pos, 38, 4); tg.forEach((e, i) => { const d = v.droneM[i]; const b = V3(e.pos.x, e.pos.y + e.T.bodyY, e.pos.z); fxTracer(d.position, b, '#7dff8a', .05); hitEnemy(e, 48 * mul, { abil: true, eff: { magic: true } }); }); if (tg.length) Snd.play('zap', v.pos, .4); }
+  } else if (v.droneM) v.droneM.forEach(d => d.visible = false);
+}
+// Iron Wall: soak most damage
+const vehicleDamage0m = vehicleDamage;
+vehicleDamage = function (a) { const v = ME.veh; if (v && isMech(v.type) && v.wall > G.time) a *= .2; return vehicleDamage0m(a); };
+// mech dropping from orbit (runs whether or not you are inside)
+function mechWorldTick(dt) {
+  const v = ME.veh; if (!v || !isMech(v.type)) return;
+  if (!ME.inVeh && !v.drop) { v.power -= dt; for (const k in v.cds) v.cds[k] -= dt; if (v.power <= 0) { mechEnd('power'); return; } if (v.droneM) v.droneM.forEach(d => d.visible = false); }
+  if (!v.drop) return;
+  v.vy -= 20 * dt; v.pos.y += v.vy * dt; burst(V3(v.pos.x, v.pos.y + 6, v.pos.z), 3, COLS.fire2, 4, .4, .8, { up: 1 });
+  const gy = heightAt(v.pos.x, v.pos.z); v.m.g.position.copy(v.pos); v.m.g.rotation.set(0, v.yaw, 0);
+  if (v.pos.y <= gy) {
+    v.pos.y = gy; v.vy = 0; v.drop = false; v.m.g.position.copy(v.pos);
+    fxExplosion(V3(v.pos.x, gy + 1, v.pos.z), 8); fxSlam(v.pos, 14); shake(.9); Snd.play('vboom'); sendFx({ k: 'slam', p: pv(v.pos), r: 14 });
+    explodeAt(V3(v.pos.x, gy + 1, v.pos.z), 10, 800, { stun: 2 }, 'fire', true);
+    if (ME.alive && ME.manned < 0 && !ME.inVeh && Math.hypot(v.pos.x - ME.pos.x, v.pos.z - ME.pos.z) < 30) enterVehicle();
+    else flashCenterSmall('Your mech has landed — walk to it and press F');
+  }
+}
+const updateVehicle0m = updateVehicle;
+updateVehicle = function (dt) { const v = ME.veh; if (v && ME.inVeh && isMech(v.type)) { updateMech(v, dt); return; } return updateVehicle0m(dt); };
+
+// other players' mechs: walk animation
+const updateRemoteVehicle0m = updateRemoteVehicle;
+updateRemoteVehicle = function (p, dt) {
+  const r = updateRemoteVehicle0m(p, dt); const md = p.vmd; if (!md || !md.mech) return r;
+  const g = md.g, lp = md.lastP || (md.lastP = g.position.clone()), sp = Math.hypot(g.position.x - lp.x, g.position.z - lp.z) / Math.max(dt, .001); lp.copy(g.position);
+  md.step = (md.step || 0) + sp * dt * .55; const sw = Math.sin(md.step) * Math.min(1, sp / 6) * .55; md.legs[0].rotation.x = sw; md.legs[1].rotation.x = -sw; g.rotation.x = 0; g.rotation.z = 0; return r;
+};
+
+// ---------- keys: hold V for the mech picker; tap V still toggles the harvest tool ----------
+let mechVT = 0, mechVTimer = null;
+addEventListener('keydown', e => {
+  const ae = document.activeElement; if (ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) return;
+  if (MECHST.pick) {
+    const n = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[e.code];
+    if (n !== undefined) { e.preventDefault(); e.stopImmediatePropagation(); callMech(MECH_IDS[n]); return; }
+    if (e.code === 'Escape' || e.code === 'KeyV') { e.preventDefault(); e.stopImmediatePropagation(); mechPickOpen(false); return; }
+  }
+  if (e.code !== 'KeyV' || !MECHST.ready || !mechModeOk() || ME.inVeh || chatOpen) return;
+  e.stopImmediatePropagation(); if (e.repeat || mechVT) return; mechVT = performance.now();
+  mechVTimer = setTimeout(() => { if (mechVT) { mechVT = 0; mechPickOpen(true); Snd.play('ui'); } }, 300);
+}, true);
+addEventListener('keyup', e => { if (e.code !== 'KeyV' || !mechVT) return; e.stopImmediatePropagation(); clearTimeout(mechVTimer); mechVT = 0; keys.KeyV = false; onKeyDown('KeyV'); }, true);
+
+// ---------- HUD ----------
+function mechHud() {
+  let el = $('mechHud');
+  if (!el) { el = document.createElement('div'); el.id = 'mechHud'; el.style.cssText = 'position:fixed;left:50%;bottom:118px;transform:translateX(-50%);z-index:20;pointer-events:none;font:700 12px system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px #000;text-align:center;min-width:260px'; document.body.appendChild(el); }
+  if (G.state !== 'play' || isHub() || isVMode()) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  const v = ME.veh;
+  if (v && isMech(v.type)) {
+    const D = MECHS[v.mech], cd = k => v.cds[k] > 0 ? `<span style="opacity:.5">${Math.ceil(v.cds[k])}s</span>` : '<span style="color:#7dff8a">ready</span>';
+    const hpP = Math.max(0, v.hp / v.maxHp * 100);
+    el.innerHTML = `<div style="font-size:14px">${D.i} ${D.n} · ⚡ ${Math.ceil(v.power)}s${ME.inVeh ? '' : ' · <span style="color:#ffd36b">press F at your mech to board</span>'}</div>
+      <div style="height:9px;background:#0008;border:1px solid #fff4;border-radius:5px;margin:3px 0;overflow:hidden"><div style="height:100%;width:${hpP}%;background:${hpP > 35 ? '#5fd85f' : '#ff4a3a'}"></div></div>
+      ${ME.inVeh ? `<div style="font-weight:600;opacity:.95">LMB ${D.w.lmb} · RMB ${D.w.rmb} ${D.cd.rmb ? cd('rmb') : ''} · Q ${D.w.q} ${cd('q')} · E ${D.w.e} ${cd('e')} · Shift dash ${cd('dash')} · Space jets</div>` : ''}`;
+    return;
+  }
+  const f = MECHST.k / MECH_KILLS;
+  el.innerHTML = MECHST.ready ? `<div style="font-size:15px;color:#7fd8ff">⚡ MECH READY — hold <span style="border:1px solid #fff;border-radius:4px;padding:0 5px">V</span></div>`
+    : `<div style="opacity:.85">MECH ${MECHST.k}/${MECH_KILLS} on-foot kills${mechCanEarn() ? '' : ' <span style="color:#ff9a6a">(paused — get on foot)</span>'}</div><div style="height:5px;width:220px;margin:2px auto;background:#0008;border-radius:3px;overflow:hidden"><div style="height:100%;width:${f * 100}%;background:#7fd8ff"></div></div>`;
+}
+
+// ================= MEGA BOSSES: every 10th wave =================
+Object.assign(ETYPES, {
+  gorgathar: { name: 'Gorgathar the World-Eater', hp: 30000, spd: 1.7, dmg: 120, rate: 2.6, armor: .45, gold: 2500, xp: 5000, life: 40, boss: true, mega: true, bossKind: 'mega', r: 4.6, h: 15, headY: 13, hr: 2, bodyY: 7.5, br: 3.6, title: 'GORGATHAR THE WORLD-EATER', sub: 'MEGA BOSS: dodge the red circles, hit it hard when it is staggered!' },
+  nyxara: { name: 'Nyxara, Queen of the Void', hp: 24000, spd: 2.2, dmg: 70, rate: 2, ranged: 30, armor: .3, gold: 2500, xp: 5000, life: 40, boss: true, mega: true, bossKind: 'mega', r: 3, h: 11, headY: 9.6, hr: 1.4, bodyY: 5.5, br: 2.4, title: 'NYXARA, QUEEN OF THE VOID', sub: 'MEGA BOSS: break her void shield, then strike!' },
+  pyroclast: { name: 'Pyroclast the Molten King', hp: 34000, spd: 1.5, dmg: 130, rate: 2.8, armor: .5, gold: 2800, xp: 5500, life: 40, boss: true, mega: true, bossKind: 'mega', r: 4.6, h: 14, headY: 12, hr: 2, bodyY: 7, br: 3.6, title: 'PYROCLAST THE MOLTEN KING', sub: 'MEGA BOSS: meteors incoming — stay out of the fire!' },
+  stormtalon: { name: 'Stormtalon the Thunder Roc', hp: 22000, spd: 3, dmg: 60, rate: 2, ranged: 34, flying: true, alt: 16, armor: .3, gold: 2800, xp: 5500, life: 40, boss: true, mega: true, bossKind: 'mega', r: 4, h: 5, headY: 3, hr: 1.4, bodyY: 1.8, br: 3, headZ: 6, title: 'STORMTALON THE THUNDER ROC', sub: 'MEGA BOSS: lightning strikes where the circles glow!' },
+});
+const MEGA_ORDER = ['gorgathar', 'nyxara', 'pyroclast', 'stormtalon'];
+const buildEnemyModelExtra0m = buildEnemyModelExtra;
+buildEnemyModelExtra = function (type) {
+  if (type === 'gorgathar') { const m = humanoidEnemy({ s: 10, skin: '#4a2a22', cloth: '#2a1a14', armor: '#3a3a40', belly: true, horns: true, spikes: true, tusks: true, weapon: 'club', w: 1.5, hunch: .16, eye: '#ff3a10' }); for (let i = 0; i < 10; i++) box(.025, .3, .02, E('#ff5a1a', 3), rand(-.28, .28), rand(.5, 1.05), .21, m.body, false); const c = sph(.12, E('#ff3a10', 6), 0, .82, .22, m.body, false); c.userData.dyn = true; m.orb = c; return m; }
+  if (type === 'pyroclast') { const m = humanoidEnemy({ s: 9.4, skin: '#2a1a16', cloth: '#1a100c', armor: '#3a2016', spikes: true, horns: true, weapon: 'greataxe', w: 1.4, hunch: .1, eye: '#ffd400' }); for (let i = 0; i < 16; i++) box(.03, rand(.15, .4), .02, E(i % 2 ? '#ff7a1a' : '#ffcc30', 4), rand(-.28, .28), rand(.45, 1.1), .21 * (i % 3 ? 1 : -1), m.body, false); const c = sph(.16, E('#ff7a1a', 7), 0, 1.35, 0, m.body, false); c.userData.dyn = true; m.orb = c; return m; }
+  if (type === 'nyxara') { const m = humanoidEnemy({ s: 6.6, skin: '#d8c8f0', cloth: '#2a0a3a', armor: '#4a1a6a', hood: true, weapon: 'staff', w: 1, eye: '#d06bff', spikes: true }); const robe = cone(.6, 1.2, 8, M('#2a0a3a'), 0, .25, 0, m.body); robe.rotation.x = Math.PI; m.crys = []; for (let i = 0; i < 5; i++) { const c = new THREE.Mesh(new THREE.OctahedronGeometry(.14, 0), E('#c06bff', 4)); m.body.add(c); m.crys.push(c); } const o = sph(.3, E('#c06bff', 4), 0, 1.6, .4, m.body, false); o.userData.dyn = true; m.orb = o; return m; }
+  if (type === 'stormtalon') {
+    const g = new THREE.Group(), b = new THREE.Group(); b.scale.setScalar(4.2); g.add(b); const f = M('#2a3a5a'), gold = M('#d8b040', { metalness: .6 }), wm = new THREE.MeshStandardMaterial({ color: '#3a4a7a', side: THREE.DoubleSide, roughness: .7, emissive: '#1a2a5a', emissiveIntensity: .4 });
+    sph(.6, f, 0, .5, 0, b, true, 10, 8).scale.set(1, .8, 1.8); const head = new THREE.Group(); head.position.set(0, .9, 1.2); b.add(head); sph(.35, f, 0, 0, 0, head); cone(.14, .6, 6, gold, 0, -.05, .45, head).rotation.x = Math.PI / 2;
+    for (const s of [-1, 1]) box(.1, .06, .02, E('#9fe6ff', 5), s * .16, .08, .3, head, false);
+    const wings = []; for (const s of [-1, 1]) { const W = new THREE.Group(); W.position.set(s * .4, .7, .1); b.add(W); const mem = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.1), wm); mem.rotation.x = -Math.PI / 2; mem.position.set(s * 1.3, 0, 0); W.add(mem); for (let i = 0; i < 3; i++) box(.05, .03, .5, E('#9fe6ff', 2.5), s * (.6 + i * .7), .02, -.1, W, false); wings.push(W); }
+    const tail = cone(.4, 1.2, 5, f, 0, .45, -1.4, b); tail.rotation.x = -Math.PI / 2;
+    return { g, body: b, legs: [], arms: [], head, wings, wingBig: true };
+  }
+  return buildEnemyModelExtra0m(type);
+};
+const makeWave0m = makeWave;
+makeWave = function (n) {
+  const q = makeWave0m(n);
+  if (n > 0 && n % 10 === 0 && !G.core && !G.fw && G.mode !== 'siege') { const k = MEGA_ORDER[(n / 10 - 1) % MEGA_ORDER.length]; const t = q.length ? q[Math.floor(q.length * .45)].t : 10; q.push({ t, type: k }); if (n >= 40) q.push({ t: t + 25, type: MEGA_ORDER[(n / 10) % MEGA_ORDER.length] }); q.sort((a, b) => a.t - b.t); }
+  return q;
+};
+window.__rg.makeWave = makeWave;
+
+// telegraph rings: red circles on the ground before a hit lands
+const WARNS = [];
+function warnRing(p, r, dur, col = '#ff3a2a') {
+  const g = new THREE.Group(); g.position.set(p.x, heightAt(p.x, p.z) + .25, p.z); g.rotation.x = -Math.PI / 2;
+  const ring = new THREE.Mesh(new THREE.RingGeometry(r * .92, r, 40), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: .85, depthWrite: false, side: THREE.DoubleSide }));
+  const fill = new THREE.Mesh(new THREE.CircleGeometry(r, 40), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: .25, depthWrite: false, side: THREE.DoubleSide }));
+  g.add(ring); g.add(fill); fill.scale.setScalar(.01); scene.add(g); WARNS.push({ g, fill, ring, t: 0, dur });
+}
+function mechWarn(p, r, dur, col) { warnRing(p, r, dur, col); sendFx({ k: 'warn', p: pv(p), r, d: dur, c: col }); }
+function warnTick(dt) {
+  for (let i = WARNS.length - 1; i >= 0; i--) { const w = WARNS[i]; w.t += dt; const f = Math.min(1, w.t / w.dur); w.fill.scale.setScalar(Math.max(.01, f)); w.ring.material.opacity = .5 + .4 * Math.sin(w.t * 18);
+    if (w.t >= w.dur) { scene.remove(w.g); w.g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); WARNS.splice(i, 1); } }
+}
+const playFx0m = playFx;
+playFx = function (f) { if (f.k === 'warn') { warnRing(vp(f.p), f.r, f.d, f.c); return; } if (f.k === 'mshield') { const e = EN.get(f.id); if (e) megaShieldFx(e, !!f.on); return; } return playFx0m(f); };
+
+// host-side timed hits (pause-safe, uses game time)
+const MEGA_Q = [], POOLS = [];
+function megaLater(delay, fn) { MEGA_Q.push({ at: G.time + delay, fn }); }
+function megaHitArea(p, r, pdmg, tdmg, kind = 'fire') {
+  for (const pl of playerTargets()) if (Math.hypot(pl.pos.x - p.x, pl.pos.z - p.z) < r) damagePlayer(pl.id, pdmg, p);
+  for (const s of SO.values()) if (s.alive && s.pos.distanceTo(p) < r) hurtSoldier(s, pdmg * 2);
+  for (const t of [...TW.values()]) if (Math.hypot(t.s.x - p.x, t.s.z - p.z) < r + 2) hostMonsterTowerDamage(t, tdmg);
+  const q = V3(p.x, heightAt(p.x, p.z) + .5, p.z); fxExplosion(q, Math.min(6, r * .6), kind); sendFx({ k: 'boom', p: pv(q), r, kind });
+}
+function megaTargets(e, n, r = 70) {
+  const out = []; for (const pl of playerTargets()) if (pl.pos.distanceTo(e.pos) < r) out.push(pl.pos.clone());
+  for (const t of TW.values()) if (Math.hypot(t.s.x - e.pos.x, t.s.z - e.pos.z) < r) out.push(V3(t.s.x, t.s.y, t.s.z));
+  if (!out.length) out.push(pathAt(Math.min(PATH.len, e.d + 20), V3()));
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  return out.slice(0, n);
+}
+function megaStagger(e, msg) { e.vuln = G.time + 4; centerMsgSmall(`💥 ${msg} — it is STAGGERED, hit it now! (+50% damage)`); }
+function megaShieldFx(e, on) {
+  if (on && !e.shFx) { e.shFx = sph(e.T.r * 1.9, new THREE.MeshStandardMaterial({ color: '#c06bff', transparent: true, opacity: .25, emissive: '#8a3aff', emissiveIntensity: 1, depthWrite: false }), 0, e.T.h * .5, 0, e.m.g, false); }
+  if (!on && e.shFx) { e.m.g.remove(e.shFx); e.shFx = null; }
+}
+const damageEnemy0m = damageEnemy;
+damageEnemy = function (e, amt, by, opts) {
+  if (e && e.T && e.T.mega) {
+    if (e.vuln > G.time) amt *= 1.5;
+    if (e.shield > 0) { const a = Math.min(e.shield, amt); e.shield -= a; amt -= a; if (e.shield <= 0) { e.shield = 0; megaShieldFx(e, false); sendFx({ k: 'mshield', id: e.id, on: 0 }); e.chan = 0; megaStagger(e, `${e.T.name.split(',')[0]}'s void shield SHATTERS`); } if (amt <= 0) return; }
+  }
+  return damageEnemy0m(e, amt, by, opts);
+};
+function megaSpecial(e, dt) {
+  const T = e.T, sc = 1 + (G.wave || 0) * .02, p0 = e.pos.clone(), f = e.hp / e.maxHp;
+  if (e.charge > 0) e.charge -= dt; const ph = f < .33 ? 3 : f < .66 ? 2 : 1;
+  if (ph > (e.mph || 1)) { e.mph = ph; centerMsgSmall(`⚠ ${T.name} enters PHASE ${ph}!`); Snd.play('rage', p0, 1); shake(.5);
+    if (e.type === 'gorgathar') for (let i = 0; i < 3; i++) spawnEnemy('golem', { d: Math.max(0, e.d - 2 - i * 2) });
+    if (e.type === 'nyxara') { e.shield = e.maxHp * .14; megaShieldFx(e, true); sendFx({ k: 'mshield', id: e.id, on: 1 }); e.chan = 99; for (let i = 0; i < 5; i++) { const w = spawnEnemy('wraith', { d: Math.max(0, e.d - 1 - i) }); w.stun = 1; } centerMsgSmall('🛡 Nyxara raises a VOID SHIELD — break it before her storm finishes!'); megaLater(14, () => { if (!e.dead && e.shield > 0) { centerMsgSmall('🌌 VOID STORM!'); for (const pos of megaTargets(e, 8)) { mechWarn(pos, 7, 1, '#c06bff'); megaLater(1, () => megaHitArea(pos, 7, 60 * sc, 500, 'arcane')); } e.shield = 0; e.chan = 0; megaShieldFx(e, false); sendFx({ k: 'mshield', id: e.id, on: 0 }); } }); }
+    if (e.type === 'pyroclast') { e.armorUp = G.time + 8; centerMsgSmall('🔥 Pyroclast hardens his molten armor for 8s!'); }
+    if (e.type === 'stormtalon') for (let i = 0; i < 4; i++) spawnEnemy('wyvern', { d: Math.max(0, e.d - 2 - i) });
+  }
+  e.bossT = (e.bossT ?? 5) - dt * (1 + (ph - 1) * .35); if (e.bossT > 0) return;
+  e.atk2 = ((e.atk2 || 0) + 1) % 3; const a = e.atk2;
+  if (e.type === 'gorgathar') {
+    if (a === 0) { e.bossT = 6; const r = 18; mechWarn(p0, r, 1.6); e.atkAnim = 1.6; megaLater(1.6, () => { if (e.dead) return; fxSlam(e.pos, r); sendFx({ k: 'slam', p: pv(e.pos), r }); megaHitArea(e.pos, r, 70 * sc, 700, 'fire'); shake(.6); megaStagger(e, 'Gorgathar\'s quake'); }); centerMsgSmall('⚠ Gorgathar raises its fists — QUAKE STOMP!'); }
+    else if (a === 1) { e.bossT = 5; for (const pos of megaTargets(e, 6)) { mechWarn(pos, 6, 1.8); const b0 = V3(p0.x, p0.y + 14, p0.z), dur = 1.8; spawnTween('cannon', b0, pos, dur, 12); sendFx({ k: 'tw', kind: 'cannon', a: pv(b0), b: pv(pos), d: dur, arc: 12 }); megaLater(dur, () => megaHitArea(pos, 6, 55 * sc, 500, 'fire')); } centerMsgSmall('🪨 Gorgathar hurls boulders!'); }
+    else { e.bossT = 4; e.charge = 2.2; Snd.play('rage', p0, 1); centerMsgSmall('🐂 Gorgathar CHARGES!'); }
+  } else if (e.type === 'nyxara') {
+    if (e.chan > 0) { e.bossT = 1; return; }
+    if (a === 0) { e.bossT = 5; for (const pos of megaTargets(e, 7)) { mechWarn(pos, 5, 1.4, '#c06bff'); const b0 = V3(p0.x, p0.y + 9, p0.z), dur = 1.4; spawnTween('magic', b0, pos, dur, 3); sendFx({ k: 'tw', kind: 'magic', a: pv(b0), b: pv(pos), d: dur, arc: 3 }); megaLater(dur, () => megaHitArea(pos, 5, 50 * sc, 400, 'arcane')); } centerMsgSmall('🔮 Void orbs!'); }
+    else if (a === 1) { e.bossT = 6; const pos = megaTargets(e, 1)[0]; mechWarn(pos, 11, 5, '#8a3aff'); for (let i = 1; i <= 5; i++) megaLater(i, () => megaHitArea(pos, 11, 18 * sc, 160, 'arcane')); centerMsgSmall('🌀 A gravity well opens — get out of the purple circle!'); }
+    else { e.bossT = 5; const back = Math.min(12, e.d); e.d -= back; ePath(e, e.d, _tmpT); e.pos.set(_tmpT.x, heightAt(_tmpT.x, _tmpT.z), _tmpT.z); burst(V3(p0.x, p0.y + 5, p0.z), 50, COLS.arcane, 8, .8, .6); sendFx({ k: 'boom', p: pv(V3(p0.x, p0.y + 4, p0.z)), r: 8, kind: 'arcane' }); for (let i = 0; i < 3; i++) spawnEnemy('wraith', { d: Math.max(0, e.d - i) }); megaStagger(e, 'Nyxara blinks back through a rift'); }
+  } else if (e.type === 'pyroclast') {
+    if (a === 0) { e.bossT = 6; const tg = megaTargets(e, 4); const pts = []; for (const c of tg) for (let i = 0; i < 3; i++) pts.push(V3(c.x + rand(-8, 8), 0, c.z + rand(-8, 8)));
+      pts.forEach((pos, i) => { pos.y = heightAt(pos.x, pos.z); const dl = 1.6 + i * .12; mechWarn(pos, 5, dl, '#ff7a1a'); const b0 = V3(pos.x + 20, pos.y + 60, pos.z - 10); spawnTween('fireball', b0, pos, dl, 0); sendFx({ k: 'tw', kind: 'fireball', a: pv(b0), b: pv(pos), d: dl, arc: 0 }); megaLater(dl, () => megaHitArea(pos, 5, 60 * sc, 450, 'fire')); });
+      centerMsgSmall('☄ METEOR RAIN!'); }
+    else if (a === 1) { e.bossT = 5; for (const pos of megaTargets(e, 3)) { mechWarn(pos, 7, 8, '#ff5a1a'); POOLS.push({ p: pos, r: 7, until: G.time + 8, tick: 0 }); } centerMsgSmall('🌋 Lava pools — don\'t stand in them!'); }
+    else { e.bossT = 5; e.atkAnim = 1; const tg = megaTargets(e, 1)[0]; const a0 = V3(p0.x, p0.y + 10, p0.z); fxFlame(a0, tg); sendFx({ k: 'flame', a: pv(a0), b: pv(tg) }); mechWarn(tg, 9, .8); megaLater(.8, () => megaHitArea(tg, 9, 70 * sc, 600, 'fire')); megaLater(1, () => megaStagger(e, 'Pyroclast vents his core')); }
+  } else if (e.type === 'stormtalon') {
+    if (a === 0) { e.bossT = 4.5; for (const pos of megaTargets(e, 6)) { mechWarn(pos, 5, 1, '#9fe6ff'); megaLater(1, () => { const sky = V3(pos.x, pos.y + 50, pos.z); fxTracer(sky, pos, '#7fd8ff', .3, .25); sendFx({ k: 'tr', a: pv(sky), b: pv(pos), c: '#7fd8ff' }); flashLight(pos, '#9fe6ff', 60, .15); megaHitArea(pos, 5, 55 * sc, 450, 'arcane'); }); } centerMsgSmall('⚡ Chain lightning!'); }
+    else if (a === 1) { e.bossT = 6; const pos = megaTargets(e, 1)[0]; mechWarn(pos, 12, 1.8, '#9fe6ff'); centerMsgSmall('🦅 Stormtalon DIVES!'); megaLater(1.8, () => { if (e.dead) return; megaHitArea(pos, 12, 80 * sc, 650, 'arcane'); fxSlam(pos, 12); sendFx({ k: 'slam', p: pv(pos), r: 12 }); megaStagger(e, 'Stormtalon crashes into the ground'); }); }
+    else { e.bossT = 7; centerMsgSmall('🌩 Stormtalon calls the storm!'); for (let i = 0; i < 14; i++) { const c = pathAt(clamp(e.d + rand(-10, 50), 0, PATH.len), V3()); const pos = V3(c.x + rand(-12, 12), 0, c.z + rand(-12, 12)); pos.y = heightAt(pos.x, pos.z); const dl = 1 + i * .3; megaLater(dl - 1, () => mechWarn(pos, 5, 1, '#9fe6ff')); megaLater(dl, () => { const sky = V3(pos.x, pos.y + 50, pos.z); fxTracer(sky, pos, '#7fd8ff', .3, .25); sendFx({ k: 'tr', a: pv(sky), b: pv(pos), c: '#7fd8ff' }); megaHitArea(pos, 5, 45 * sc, 350, 'arcane'); }); } }
+  }
+}
+const enemySpecial0m = enemySpecial;
+enemySpecial = function (e, players, dt) { if (e.T.mega) { megaSpecial(e, dt); return e.chan > 0 && e.shield > 0; } return enemySpecial0m(e, players, dt); };
+const updateEnemiesHost0m = updateEnemiesHost;
+updateEnemiesHost = function (dt) {
+  const r = updateEnemiesHost0m(dt);
+  for (let i = MEGA_Q.length - 1; i >= 0; i--) if (G.time >= MEGA_Q[i].at) { const q = MEGA_Q.splice(i, 1)[0]; try { q.fn(); } catch (err) { console.warn(err); } }
+  for (let i = POOLS.length - 1; i >= 0; i--) { const P = POOLS[i]; if (G.time > P.until) { POOLS.splice(i, 1); continue; } P.tick -= dt; if (Math.random() < dt * 20) burst(V3(P.p.x + rand(-P.r, P.r) * .7, P.p.y + .3, P.p.z + rand(-P.r, P.r) * .7), 2, COLS.fire2, 3, .5, .5, { up: 1 });
+    if (P.tick <= 0) { P.tick = .5; for (const pl of playerTargets()) if (Math.hypot(pl.pos.x - P.p.x, pl.pos.z - P.p.z) < P.r) damagePlayer(pl.id, 14, P.p); for (const s of SO.values()) if (s.alive && s.pos.distanceTo(P.p) < P.r) hurtSoldier(s, 20); } }
+  for (const e of EN.values()) if (e.T.mega && e.armorUp > G.time) e.hp = Math.min(e.maxHp, e.hp + e.maxHp * .002 * dt * 60 * .1);
+  return r;
+};
+window.__rg.MECHST = MECHST; window.__rg.callMech = callMech; window.__rg.MEGA_ORDER = MEGA_ORDER; window.__rg.megaSpecial = megaSpecial; window.__rg.mechEnd = mechEnd;
+
+// per-frame on every machine: meter, drop, rings, crystals, HUD
+const updateHUD3bt = updateHUD;
+updateHUD = function (dt) {
+  const r = updateHUD3bt(dt);
+  try { mechMeterTick(); mechWorldTick(dt); warnTick(dt); mechHud();
+    for (const e of EN.values()) if (e.m && e.m.crys) e.m.crys.forEach((c, i) => { const a = G.time * 1.5 + i * 1.256; c.position.set(Math.cos(a) * .7, 1.2 + Math.sin(G.time * 2 + i) * .15, Math.sin(a) * .7); c.rotation.y += dt * 3; });
+    if (ME.inVeh && ME.veh && isMech(ME.veh.type)) setTxt('prompt', '');
+  } catch (err) { console.warn(err); }
+  return r;
+};
+// reset the meter for a fresh game
+const resetGame0m = resetGame;
+resetGame = function () { MECHST.k = 0; MECHST.ready = false; if (ME.veh && isMech(ME.veh.type)) { scene.remove(ME.veh.m.g); ME.veh = ME.vehPrev || null; ME.vehPrev = null; ME.inVeh = false; } MEGA_Q.length = 0; POOLS.length = 0; return resetGame0m(); };
+
+// Shift + mouse wheel in command view scrolls through tower strikes
+document.addEventListener('wheel', e => { if (!ME.cmd || !e.shiftKey) return; e.preventDefault(); e.stopImmediatePropagation(); const d = e.deltaY || e.deltaX; if (d) cmdSelMove(d > 0 ? 1 : -1); }, { passive: false, capture: true });
+
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
+  { v: '2.6', d: 'Dec 14, 2026', items: ['MECHS: get 30 kills on foot (not in a vehicle, tower or command view) to charge the mech meter, then hold V and pick one of 4 mechs to drop from orbit: Vanguard Prime, Stinger, Bastion and Mender. Each has a main gun, right-click weapon, Q ability, E ultimate, Shift dash and Space jump jets, and lasts 120 seconds', 'MEGA BOSSES every 10th wave: Gorgathar the World-Eater, Nyxara Queen of the Void, Pyroclast the Molten King and Stormtalon the Thunder Roc. Red circles warn where attacks land, and they get STAGGERED after big attacks (+50% damage taken)', 'Call your vehicle anywhere on the map when no monster is within 40 m, not just at the castle', 'Shift + mouse wheel in command view scrolls through the tower strikes', 'The Missile READY tag moved down so the pickup slots no longer cover it'] },
   { v: '2.5', d: 'Dec 13, 2026', items: ['One player level for your whole account (shown on the home screen and HUD) instead of a level per race and class', 'Fix: after closing the pause menu, market or any other screen, the mouse no longer comes loose from the crosshair. If the browser needs a click first, the game says "Click to resume aiming"'] },
   { v: '2.4', d: 'Dec 13, 2026', items: ['Mind-bent monsters (Mindbender E) are no longer targeted by your towers, barracks knights or command strikes'] },
   { v: '2.3', d: 'Dec 13, 2026', items: [
