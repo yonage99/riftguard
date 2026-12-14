@@ -7257,7 +7257,7 @@ function renderTowerMenu() {
     TOWER_KEYS.forEach((k, n) => { const D = TOWERS[k], c = D.cost[0]; h += `<div class="tc ${myGold() < c ? 'no' : ''}"><span class="k2">${n + 1}</span><div class="ti">${D.icon}</div><div class="tn">${D.name}</div><div class="td">${D.desc}</div><div class="tp">${c} gold</div></div>`; });
   } else {
     const D = TOWERS[t.type], spent = towerSpent(t), SP = specOf(t), TS = tStat(t);
-    h += `<div class="hdr">${SP ? SP.icon + ' ' + SP.name : D.name} — ${t.lvl >= 4 ? 'Specialized' : 'Level ' + t.lvl}${TS.dmg ? ` · DMG ${Math.round(TS.dmg)} · Range ${TS.range}` : ''}</div>`;
+    h += `<div class="hdr">${SP ? SP.icon + ' ' + SP.name : D.name} — ${towerMaxed(t) ? '<span style="color:#ffd36b">★ MAXED</span>' : t.lvl >= 4 ? 'Specialized' : 'Level ' + t.lvl}${TS.dmg ? ` · DMG ${Math.round(TS.dmg)} · Range ${TS.range}` : ''}</div>`;
     if (t.lvl === 3) (TSPECS[t.type] || []).forEach((sp, n) => { const kk = n === 0 ? 1 : 3; h += `<div class="tc spec ${myGold() < sp.cost ? 'no' : ''}" style="border-color:${sp.col}"><span class="k2">${kk}</span><div class="ti">${sp.icon}</div><div class="tn">${sp.name}</div><div class="td">${sp.desc}<br><i>${sp.sk.map(x => x.n).join(' · ')}</i></div><div class="tp">${sp.cost} gold</div></div>`; });
     else if (t.lvl >= 4) SP.sk.forEach((sk, n) => { const kk = n === 0 ? 1 : 3, r = t.sk[n], c = skillCost(t, n); h += `<div class="tc ${!c || myGold() < c ? 'no' : ''}"><span class="k2">${kk}</span><div class="ti">${sk.i}</div><div class="tn">${sk.n} <span style="color:#ffd34d">${'★'.repeat(r)}${'☆'.repeat(3 - r)}</span></div><div class="td">${sk.d}</div><div class="tp">${c ? c + ' gold' : 'MAX'}</div></div>`; });
     else if (t.lvl < 3) { const c = D.cost[t.lvl]; const st = D.upTxt ? D.upTxt(t.lvl) : t.type === 'barracks' ? `Knights: ${D.shp[t.lvl - 1]}→${D.shp[t.lvl]} HP` : `Damage ${D.dmg[t.lvl - 1]}→${D.dmg[t.lvl]}<br>Range ${D.range[t.lvl - 1]}→${D.range[t.lvl]}`; h += `<div class="tc ${myGold() < c ? 'no' : ''}"><span class="k2">1</span><div class="ti">⬆</div><div class="tn">Upgrade</div><div class="td">${st}</div><div class="tp">${c} gold</div></div>`; }
@@ -11023,9 +11023,31 @@ updateHUD = function (dt) { const r = updateHUD7bt(dt); try { cxFlush(); } catch
 window.__rg.CX = CX;
 window.__rg.spawnEnemyT = (...a) => spawnEnemy(...a); window.__rg.hitEnemyT = (...a) => hitEnemy(...a);
 
+// ================= maxed-out towers glow soft gold =================
+function towerMaxed(t) { if (!t || t.lvl < 4) return false; const SP = specOf(t); if (!SP || !SP.sk) return false; return SP.sk.every((_, n) => ((t.sk || [])[n] || 0) >= 3); }
+const GOLD_HALO = new THREE.MeshBasicMaterial({ color: '#ffd36b', transparent: true, opacity: .22, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+function goldTower(t, on) {
+  if (!!t._gold === on) return; t._gold = on; const g = t.model.g;
+  if (on) {
+    g.traverse(o => { if (!o.isMesh || !o.material || o.material === GOLD_HALO || o.material.isMeshBasicMaterial || !o.material.emissive) return; if (o.material.emissiveIntensity > 1.2) return;
+      o.userData.preGold = o.material; const m = o.material.clone(); m.emissive.set('#ffbf40'); m.emissiveIntensity = .12; o.material = m; });
+    const halo = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, 9, 20, 1, true), GOLD_HALO); halo.position.y = 4.2; halo.userData.gold = true; g.add(halo); t._halo = halo;
+  } else {
+    g.traverse(o => { if (o.userData.preGold) { o.material = o.userData.preGold; delete o.userData.preGold; } }); if (t._halo) { g.remove(t._halo); t._halo.geometry.dispose(); t._halo = null; }
+  }
+}
+let _mgT = 0;
+const updateHUD8bt = updateHUD;
+updateHUD = function (dt) { const r = updateHUD8bt(dt);
+  try { _mgT -= dt; if (_mgT <= 0) { _mgT = .5; for (const t of TW.values()) goldTower(t, towerMaxed(t)); }
+    for (const t of TW.values()) if (t._halo) { t._halo.material.opacity = .1 + Math.sin(G.time * 2 + t.spot) * .04; if (Math.random() < dt * 1.5) burst(V3(t.s.x + rand(-1.5, 1.5), t.s.y + rand(1, 6), t.s.z + rand(-1.5, 1.5)), 2, COLS.gold, .6, 1.2, .35, { up: 1 }); } } catch (e) { console.warn('maxglow', e); }
+  return r; };
+window.__rg.towerMaxed = towerMaxed;
+
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
+  { v: '3.2.3', d: 'Dec 14, 2026', items: ['Fully maxed towers (specialized, both skills at 3 stars) glow soft gold with drifting sparkles, and their menu says MAXED'] },
   { v: '3.2.2', d: 'Dec 14, 2026', items: ['Companions, squad bots and troops no longer attack mind-bent monsters', 'Companion slams crack the ground instead of drawing a ring', 'Mindbend fix: bent monsters (golems especially) now actually reach and attack their old allies instead of standing dizzy next to them'] },
   { v: '3.2.1', d: 'Dec 14, 2026', items: ['Command Center: mouse wheel now scrolls through strikes, Shift + wheel zooms'] },
   { v: '3.2', d: 'Dec 14, 2026', items: ['COLOR TIERS: as the waves climb, tougher versions of the same monsters join the horde. Red, then Blue, then Black, then Gold, each with more health, harder hits and bigger rewards (gold, XP and crowns)', 'Pick your starting wave: once you have reached wave 10, 20, 30... a new game can start there, with extra gold to build your defense', 'Mechs are now true giants: much slower and heavier, with jump jets and a thruster charge (Shift) to close distance', 'Mechs are twice as hard to earn, run out of power twice as fast (75s) and hit about 15% softer', 'Transformations are now a full sequence: the mech crouches and folds, and the vehicle assembles piece by piece with sparks and clanks (and back again)', 'Renamed mech powers: Plasma Axe, Core Overdrive, Rift Gate, Singularity, Titan Leap; the fire mech is now the Scorcher', 'XP now comes from using your hero: your share of each monster\'s health you take down (no overkill, color tiers pay more), healing you give allies and yourself, and support like Rally Cry. Towers, troops, vehicles, mechs and team kill shares no longer level you. Applies to player level and class/race mastery', 'Bosses no longer drop shop gear: weapons, armor and trinkets are bought with crowns only. Monsters still drop one-use pickups (rocket launcher, airstrike, med kits, gold, crown caches)'] },
