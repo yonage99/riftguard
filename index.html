@@ -10213,12 +10213,20 @@ function mechMeterTick() {
   }
 }
 function mechPickOpen(on) {
-  MECHST.pick = on; let el = $('mechPick');
+  MECHST.pick = on; MECHST.sel = -1; MECHST.mx = 0; let el = $('mechPick');
   if (!el) { el = document.createElement('div'); el.id = 'mechPick'; el.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:60;display:none;gap:10px;font-family:system-ui,sans-serif'; document.body.appendChild(el); }
   if (!on) { el.style.display = 'none'; return; }
-  el.innerHTML = MECH_IDS.map((id, i) => { const D = MECHS[id]; return `<div data-mk="${id}" style="width:190px;background:rgba(14,16,24,.92);border:2px solid ${D.col};border-radius:12px;padding:10px;color:#eee;cursor:pointer"><div style="font:700 13px system-ui;color:#ffd36b">${i + 1}</div><div style="font-size:30px">${D.i}</div><div style="font:700 16px system-ui">${D.n}</div><div style="font-size:12px;opacity:.85;margin:4px 0">${D.d}</div><div style="font-size:11px;opacity:.7">LMB ${D.w.lmb} · RMB ${D.w.rmb}<br>Q ${D.w.q} · E ${D.w.e}<br>Hull ${D.hp}</div></div>`; }).join('') + '<div style="position:absolute;top:-34px;left:0;right:0;text-align:center;color:#fff;font:700 18px system-ui;text-shadow:0 2px 4px #000">CHOOSE YOUR MECH — press 1-4 (V or Esc to cancel)</div>';
+  el.innerHTML = MECH_IDS.map((id, i) => { const D = MECHS[id]; return `<div data-mk="${id}" data-i="${i}" style="transition:transform .08s;width:190px;background:rgba(14,16,24,.92);border:2px solid ${D.col};border-radius:12px;padding:10px;color:#eee;cursor:pointer"><div style="font:700 13px system-ui;color:#ffd36b">${i + 1}</div><div style="font-size:30px">${D.i}</div><div style="font:700 16px system-ui">${D.n}</div><div style="font-size:12px;opacity:.85;margin:4px 0">${D.d}</div><div style="font-size:11px;opacity:.7">LMB ${D.w.lmb} · RMB ${D.w.rmb}<br>Q ${D.w.q} · E ${D.w.e}<br>Hull ${D.hp}</div></div>`; }).join('') + '<div style="position:absolute;top:-34px;left:0;right:0;text-align:center;color:#fff;font:700 18px system-ui;text-shadow:0 2px 4px #000">KEEP HOLDING V — move the mouse to pick, then click or let go of V (or press 1-4)</div>';
   el.style.display = 'flex'; el.querySelectorAll('[data-mk]').forEach(c => c.onclick = () => callMech(c.dataset.mk));
 }
+function mechPickSel(i) {
+  MECHST.sel = i; const el = $('mechPick'); if (!el) return;
+  el.querySelectorAll('[data-mk]').forEach(c => { const on = +c.dataset.i === i; c.style.transform = on ? 'scale(1.08)' : ''; c.style.boxShadow = on ? '0 0 0 3px #ffd36b, 0 0 24px #ffd36b' : ''; });
+}
+addEventListener('mousemove', e => { if (!MECHST.pick || !(locked || softLock)) return; e.stopImmediatePropagation();
+  MECHST.mx = clamp(MECHST.mx + (e.movementX || 0), -400, 400); const i = clamp(Math.floor((MECHST.mx + 400) / 200), 0, 3); if (i !== MECHST.sel && Math.abs(e.movementX || 0) > 0) { mechPickSel(i); Snd.play('ui'); } }, true);
+addEventListener('mousedown', e => { if (!MECHST.pick) return; const el = $('mechPick'); if (el && el.contains(e.target) && !(locked || softLock)) return; e.stopImmediatePropagation(); e.preventDefault();
+  if (e.button === 0 && MECHST.sel >= 0) callMech(MECH_IDS[MECHST.sel]); else if (e.button === 2) mechPickOpen(false); }, true);
 function callMech(id) {
   mechPickOpen(false); if (!MECHST.ready || !mechModeOk()) return;
   if (!ME.alive || ME.inVeh || ME.manned >= 0) { flashCenterSmall('Get out on foot to call your mech'); Snd.play('deny'); return; }
@@ -10410,13 +10418,16 @@ addEventListener('keydown', e => {
   if (MECHST.pick) {
     const n = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[e.code];
     if (n !== undefined) { e.preventDefault(); e.stopImmediatePropagation(); callMech(MECH_IDS[n]); return; }
-    if (e.code === 'Escape' || e.code === 'KeyV') { e.preventDefault(); e.stopImmediatePropagation(); mechPickOpen(false); return; }
+    if (e.code === 'KeyV') { e.preventDefault(); e.stopImmediatePropagation(); return; } // key repeat while V is held: keep the menu open
+    if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); mechPickOpen(false); return; }
   }
   if (e.code !== 'KeyV' || !MECHST.ready || !mechModeOk() || ME.inVeh || chatOpen) return;
   e.stopImmediatePropagation(); if (e.repeat || mechVT) return; mechVT = performance.now();
   mechVTimer = setTimeout(() => { if (mechVT) { mechVT = 0; mechPickOpen(true); Snd.play('ui'); } }, 300);
 }, true);
-addEventListener('keyup', e => { if (e.code !== 'KeyV' || !mechVT) return; e.stopImmediatePropagation(); clearTimeout(mechVTimer); mechVT = 0; keys.KeyV = false; onKeyDown('KeyV'); }, true);
+addEventListener('keyup', e => {
+  if (e.code === 'KeyV' && MECHST.pick) { e.stopImmediatePropagation(); keys.KeyV = false; if (MECHST.sel >= 0) callMech(MECH_IDS[MECHST.sel]); else mechPickOpen(false); return; }
+  if (e.code !== 'KeyV' || !mechVT) return; e.stopImmediatePropagation(); clearTimeout(mechVTimer); mechVT = 0; keys.KeyV = false; onKeyDown('KeyV'); }, true);
 
 // ---------- HUD ----------
 function mechHud() {
@@ -10599,6 +10610,7 @@ window.__rg.PERFX = PERFX;
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
+  { v: '2.9', d: 'Dec 14, 2026', items: ['Fix: the mech menu now stays open as long as you hold V. Move the mouse to highlight a mech, then click or let go of V to call it (or press 1-4). Let go without picking to cancel'] },
   { v: '2.8', d: 'Dec 14, 2026', items: ['The mech meter now fills from damage you deal on foot instead of kills (more needed in later waves)', 'The mech meter and the in-mech panel moved to the left side of the screen'] },
   { v: '2.7', d: 'Dec 14, 2026', items: ['Performance: the game is capped at 60 frames a second by default (Settings → Frame limit: 30 for coolest and quietest, or Unlimited), menus and the pause screen draw far less, shadows and glow are much cheaper, and a bug that redrew every ally health bar twice a frame is fixed. Your computer should run cooler and smoother'] },
   { v: '2.6', d: 'Dec 14, 2026', items: ['MECHS: get 30 kills on foot (not in a vehicle, tower or command view) to charge the mech meter, then hold V and pick one of 4 mechs to drop from orbit: Vanguard Prime, Stinger, Bastion and Mender. Each has a main gun, right-click weapon, Q ability, E ultimate, Shift dash and Space jump jets, and lasts 120 seconds', 'MEGA BOSSES every 10th wave: Gorgathar the World-Eater, Nyxara Queen of the Void, Pyroclast the Molten King and Stormtalon the Thunder Roc. Red circles warn where attacks land, and they get STAGGERED after big attacks (+50% damage taken)', 'Call your vehicle anywhere on the map when no monster is within 40 m, not just at the castle', 'Shift + mouse wheel in command view scrolls through the tower strikes', 'The Missile READY tag moved down so the pickup slots no longer cover it'] },
