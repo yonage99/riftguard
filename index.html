@@ -708,13 +708,20 @@ const Snd = {
 // Pointer lock is preferred, but some embedded browsers/iframes block it.
 // "softLock" is a fallback: the game still takes mouse + keyboard, cursor stays visible.
 const keys = {}; const mouse = { l: false, r: false, lp: false, rp: false };
-let locked = false, softLock = false, lookDX = 0, lookDY = 0, lockTimer = null;
+let locked = false, softLock = false, lookDX = 0, lookDY = 0, lockTimer = null, lockWorked = false; // lockWorked: real pointer lock has worked in this browser
 const inputActive = () => locked || softLock;
 function requestLock() {
   clearTimeout(lockTimer);
   if (typeof isHub === 'function' && isHub() && G.state === 'play' && !ME.inVeh) { if (locked) document.exitPointerLock(); enableSoftLock(); return; } // top-down Enclave: free cursor for aiming
-  try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => enableSoftLock()); } catch (e) { enableSoftLock(); }
-  lockTimer = setTimeout(() => { if (!locked) enableSoftLock(); }, 350);
+  // where pointer lock works, a refused request (no click yet, or too soon after Esc) just waits for the next click instead of freeing the cursor
+  const fail = () => { if (locked) return; if (lockWorked) clickToAim(true); else enableSoftLock(); };
+  try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(fail); } catch (e) { fail(); }
+  lockTimer = setTimeout(() => { if (!locked) fail(); }, 350);
+}
+function clickToAim(on) {
+  let el = document.getElementById('clickAim');
+  if (!el) { el = document.createElement('div'); el.id = 'clickAim'; el.style.cssText = 'position:fixed;left:50%;top:58%;transform:translateX(-50%);z-index:50;pointer-events:none;font:700 16px system-ui,sans-serif;color:#fff;background:rgba(14,16,24,.85);border:2px solid #ffd36b;border-radius:10px;padding:8px 16px;text-shadow:0 1px 2px #000;display:none'; el.textContent = '🖱 Click to resume aiming'; document.body.appendChild(el); }
+  el.style.display = on && G.state === 'play' ? '' : 'none';
 }
 function enableSoftLock() { if (locked || G.state !== 'play') return; softLock = true; document.body.classList.add('soft'); if (typeof onLock === 'function') onLock(); }
 function releaseInput() { softLock = false; document.body.classList.remove('soft'); if (locked) document.exitPointerLock(); }
@@ -731,7 +738,7 @@ addEventListener('keyup', e => { keys[e.code] = false; onKeyUp(e.code); });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouse.l = mouse.r = false; });
 canvas.addEventListener('mousedown', e => {
   Snd.init(); canvas.focus();
-  if (G.state === 'play' && !inputActive()) { if (!uiBlocking()) requestLock(); return; }
+  if (G.state === 'play' && (!inputActive() || (softLock && lockWorked))) { if (!uiBlocking()) requestLock(); return; }
   if (e.button === 0) { mouse.l = true; mouse.lp = true; } if (e.button === 2) { mouse.r = true; mouse.rp = true; }
 });
 addEventListener('mouseup', e => { if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; });
@@ -750,7 +757,7 @@ addEventListener('mousemove', e => {
 });
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
-  if (locked) { softLock = false; document.body.classList.remove('soft'); clearTimeout(lockTimer); onLock(); }
+  if (locked) { lockWorked = true; softLock = false; document.body.classList.remove('soft'); clearTimeout(lockTimer); clickToAim(false); onLock(); }
   else { mouse.l = mouse.r = false; if (G.state === 'play' && !softLock) onUnlock(); }
 });
 // ===================== MUSIC: procedural cinematic score + custom tracks =====================
@@ -3498,7 +3505,11 @@ function stats() {
     ls: wPerk('ls') + trinketSum('ls') + (b.blood > 0 ? .15 : 0) + (ME.rage > 0 ? .15 : 0), abil: R.abil || 1,
   };
 }
+// one player level for the whole account, earned from all XP no matter which class or race you play
+function playerLvl() { if (typeof PROF === 'undefined' || !PROF) return 1; if (!PROF.pl) { let best = 1; for (const k in PROF.prog || {}) best = Math.max(best, PROF.prog[k].lvl || 1); PROF.pl = { lvl: best, xp: 0 }; } return PROF.pl.lvl; }
+function playerXP(n) { playerLvl(); const P = PROF.pl; P.xp += n; let up = false; while (P.xp >= xpNeed(P.lvl)) { P.xp -= xpNeed(P.lvl); P.lvl++; up = true; } if (up) { feed(`🎖 Player level ${P.lvl}!`); saveProf(); } }
 function gainXP(n) {
+  if (!isPvP()) playerXP(n * (RACES[PROF.race].xp || 1));
   if (isPvP()) gainWarXP(n);
   const p = prog(); p.xp += n * (RACES[PROF.race].xp || 1); let up = false;
   while (p.xp >= xpNeed(p.lvl)) { p.xp -= xpNeed(p.lvl); p.lvl++; p.pts++; up = true; }
@@ -7315,7 +7326,7 @@ function updateHUD(dt) {
   else if (G.phase === 'build') setTxt('phaseT', `Next wave in <b>${Math.ceil(G.phaseT)}s</b> · press <span class="k2">N</span> to call it early (+${Math.round(G.phaseT * (3.5 + G.wave * .5))} gold, +${Math.round(2 + G.phaseT / 4 + G.wave * .6)} 👑)`);
   else { const r = G.isHost ? G.spawnQ.length + nonWildCount() : (G.remain ?? 0); setTxt('phaseT', `<b>${r}</b> enemies remaining`); }
   }
-  setTxt('pname', `${esc(PROF.name)} <small>LV ${p.lvl} ${Cc.name.toUpperCase()}${p.pts ? ` · <span style="color:#d08aff">${p.pts} TALENT PT — K</span>` : ''}</small>`);
+  setTxt('pname', `${esc(PROF.name)} <small>LV ${playerLvl()}${p.pts ? ` · <span style="color:#d08aff">${p.pts} TALENT PT — K</span>` : ''}</small>`);
   setW($('hpB').querySelector('i'), ME.hp / ME.maxHp); setW($('hpB').querySelector('em'), ME.hp / ME.maxHp);
   $('hpB').querySelector('span').textContent = `${Math.ceil(ME.hp)} / ${ME.maxHp}`;
   setW($('shB').querySelector('i'), ME.sh / ME.maxSh);
@@ -7725,7 +7736,7 @@ function menuTab(k) {
 }
 function heroCardRender() {
   const c = $('heroCard'); if (!c) return; const p = prog(), R = RACES[PROF.race], Cc = CLASSES[PROF.cls];
-  c.innerHTML = `<div class="hcIc">${Cc.icon}</div><div class="hcMid"><b>${esc(PROF.name)}</b><small>Lv ${p.lvl} ${R.name} ${Cc.name} · 👑 ${PROF.crowns}</small></div><button class="btn ghost" id="hcEdit">Change hero</button>`;
+  c.innerHTML = `<div class="hcIc">${Cc.icon}</div><div class="hcMid"><b>${esc(PROF.name)}</b><small>Player level ${playerLvl()} · 👑 ${PROF.crowns}</small></div><button class="btn ghost" id="hcEdit">Change hero</button>`;
   $('hcEdit').onclick = () => menuTab('hero');
 }
 // group the mode buttons so the list reads like a menu, not a pile
@@ -10119,9 +10130,14 @@ window.__rg.makeWave = makeWave;
 const damageEnemy0bt = damageEnemy;
 damageEnemy = function (e, amt, by, opts) { if (e && e.charm > 0 && (by === 'tw' || by === 'troops' || by === 'tower')) return; return damageEnemy0bt(e, amt, by, opts); };
 
+// hide the "click to resume aiming" hint once aiming is back or another screen is up
+const updateHUD2bt = updateHUD;
+updateHUD = function (dt) { const r = updateHUD2bt(dt); const el = document.getElementById('clickAim'); if (el && el.style.display !== 'none' && (locked || uiBlocking() || !$('pause').classList.contains('hidden') || G.state !== 'play')) el.style.display = 'none'; return r; };
+
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
+  { v: '2.5', d: 'Dec 13, 2026', items: ['One player level for your whole account (shown on the home screen and HUD) instead of a level per race and class', 'Fix: after closing the pause menu, market or any other screen, the mouse no longer comes loose from the crosshair. If the browser needs a click first, the game says "Click to resume aiming"'] },
   { v: '2.4', d: 'Dec 13, 2026', items: ['Mind-bent monsters (Mindbender E) are no longer targeted by your towers, barracks knights or command strikes'] },
   { v: '2.3', d: 'Dec 13, 2026', items: [
     'Monsters split evenly across every open rift instead of mostly using the original one',
