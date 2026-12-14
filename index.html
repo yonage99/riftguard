@@ -2226,12 +2226,12 @@ function twHit(t, e, dmg, eff) {
   }
   if (!eff.elem) eff.elem = eff.burn && t.type === 'flame' ? 'fire' : TOWER_ELEM[t.type] || 'physical';
   damageEnemy(e, dmg, 'tw', eff);
-  if (fx.splash && !eff._sp) { const p = e.pos.clone(); for (const o of [...EN.values()]) if (o !== e && !o.dead && o.pos.distanceTo(p) < fx.splash) damageEnemy(o, dmg * .5, 'tw'); fxExplosion(V3(p.x, p.y + 1, p.z), fx.splash * .5); sendFx({ k: 'boom', p: pv(V3(p.x, p.y + 1, p.z)), r: fx.splash * .7, kind: 'fire' }); }
+  if (fx.splash && !eff._sp) { const p = e.pos.clone(); for (const o of [...EN.values()]) if (o !== e && !o.dead && !(o.charm > 0) && o.pos.distanceTo(p) < fx.splash) damageEnemy(o, dmg * .5, 'tw'); fxExplosion(V3(p.x, p.y + 1, p.z), fx.splash * .5); sendFx({ k: 'boom', p: pv(V3(p.x, p.y + 1, p.z)), r: fx.splash * .7, kind: 'fire' }); }
 }
 // periodic spec abilities (host)
 function towerSpecial(t, dt) {
   if (t.lvl < 4) return; const st = tStat(t), fx = st.fx; t.spT = (t.spT || 0) - dt; if (t.spT > 0) return;
-  const inR = (r, air) => [...EN.values()].filter(e => !e.dead && !e.wild && (air || !e.T.flying) && Math.hypot(e.pos.x - t.s.x, e.pos.z - t.s.z) < r);
+  const inR = (r, air) => [...EN.values()].filter(e => !e.dead && !(e.charm > 0) && !e.wild && (air || !e.T.flying) && Math.hypot(e.pos.x - t.s.x, e.pos.z - t.s.z) < r);
   const top = V3(t.s.x, t.s.y + 9, t.s.z);
   if (fx.storm) {
     const list = inR(st.range * 1.3, true).sort(() => Math.random() - .5).slice(0, fx.storm.n); if (!list.length) { t.spT = 1; return; }
@@ -3314,7 +3314,7 @@ function updateTowers(dt) {
     if (t.type === 'barracks' || TOWERS[t.type].custom || t.manLocal) continue;
     const TS = tStat(t), range = TS.range; let best = null, bd = -1e9;
     if (!(G.core && towerTeam(t) === 'atk')) for (const e of EN.values()) {
-      if (e.dead || (e.T.flying && !TS.air) || (G.fw && e.T.fac === towerTeam(t))) continue; const dx = e.pos.x - t.s.x, dz = e.pos.z - t.s.z; if (dx * dx + dz * dz > range * range) continue;
+      if (e.dead || e.charm > 0 || (e.T.flying && !TS.air) || (G.fw && e.T.fac === towerTeam(t))) continue; const dx = e.pos.x - t.s.x, dz = e.pos.z - t.s.z; if (dx * dx + dz * dz > range * range) continue;
       const pr = e.wild ? -1000 : e.d; if (pr > bd) { bd = pr; best = e; }
     }
     if (G.mode === 'siege' && G.isHost) { let bp = null, bpd = range * (best ? .75 : 1); for (const p of (G.fw ? fwFoes(towerTeam(t)) : teamPlayers(G.core && towerTeam(t) === 'atk' ? 'def' : 'atk'))) { const dd = Math.hypot(p.pos.x - t.s.x, p.pos.z - t.s.z); if (dd < bpd && (!p.invis || dd < 6)) { bpd = dd; bp = p; } } if (bp) best = proxyOf(bp); }
@@ -3374,7 +3374,7 @@ function updateSoldiersHost(dt) {
       s.reT = (s.reT || 0) - dt;
       if (!s.target || (s.reT <= 0 && (_engaged.get(s.target) || 0) > 1)) {
         s.reT = .35; let free = null, fd = range, any = null, ad = range;
-        for (const e of EN.values()) { if (e.dead || e.T.flying || e.wild) continue; const d = Math.hypot(e.pos.x - t.rally.x, e.pos.z - t.rally.z); if (d >= range) continue; const n = (_engaged.get(e) || 0) - (e === s.target ? 1 : 0); if (n <= 0 && d < fd) { fd = d; free = e; } if (d < ad) { ad = d; any = e; } }
+        for (const e of EN.values()) { if (e.dead || e.charm > 0 || e.T.flying || e.wild) continue; const d = Math.hypot(e.pos.x - t.rally.x, e.pos.z - t.rally.z); if (d >= range) continue; const n = (_engaged.get(e) || 0) - (e === s.target ? 1 : 0); if (n <= 0 && d < fd) { fd = d; free = e; } if (d < ad) { ad = d; any = e; } }
         const pick = free || (s.target && !s.target.dead ? s.target : any);
         if (pick !== s.target) { if (s.target) { _engaged.set(s.target, (_engaged.get(s.target) || 1) - 1); if (s.target.blockedBy === s) s.target.blockedBy = null; } if (pick) _engaged.set(pick, (_engaged.get(pick) || 0) + 1); s.target = pick; }
       }
@@ -5522,7 +5522,7 @@ function strikeFx(k, x, z, r) {
 function hostStrike(spot, x, z, pid) {
   const t = TW.get(spot); if (!t || t.lvl < 4 || !ULTS[t.type] || ultCd(t) > 0) return; const U = ULTS[t.type];
   if (G.cmdBy && G.cmdBy !== pid) return; t.ultCd = G.time + U.cd * .4;
-  const by = pid || 'tw', W = 1 + G.wave * .08, inR = (rr) => [...EN.values()].filter(e => !e.dead && Math.hypot(e.pos.x - x, e.pos.z - z) < rr + e.T.r);
+  const by = pid || 'tw', W = 1 + G.wave * .08, inR = (rr) => [...EN.values()].filter(e => !e.dead && !(e.charm > 0) && Math.hypot(e.pos.x - x, e.pos.z - z) < rr + e.T.r);
   const hit = (e, d, eff) => damageEnemy(e, d, by, Object.assign({ elem: TOWER_ELEM[t.type] }, eff || {}));
   strikeFx(U.k, x, z, U.r); if (G.online) Net.bcast({ t: 'strikefx', k: U.k, x: r2(x), z: r2(z), r: U.r, s: spot });
   if (U.k === 'rain') for (let i = 0; i < 8; i++) setTimeout(() => { for (const e of inR(U.r)) hit(e, 26 * W); }, 300 + i * 240);
@@ -10115,9 +10115,14 @@ makeWave = function (n) {
 };
 window.__rg.makeWave = makeWave;
 
+// ================= mind-bent monsters fight for us: towers, troops and tower strikes leave them alone =================
+const damageEnemy0bt = damageEnemy;
+damageEnemy = function (e, amt, by, opts) { if (e && e.charm > 0 && (by === 'tw' || by === 'troops' || by === 'tower')) return; return damageEnemy0bt(e, amt, by, opts); };
+
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
+  { v: '2.4', d: 'Dec 13, 2026', items: ['Mind-bent monsters (Mindbender E) are no longer targeted by your towers, barracks knights or command strikes'] },
   { v: '2.3', d: 'Dec 13, 2026', items: [
     'Monsters split evenly across every open rift instead of mostly using the original one',
     'Only about a quarter of monsters (plus every boss) stop to attack towers; the rest push on to the castle',
