@@ -5615,7 +5615,7 @@ function cmdUpdate(dt) {
   CMD.uiT = (CMD.uiT || 0) - dt; if (CMD.uiT <= 0) { CMD.uiT = .5; renderCmdUI(); }
 }
 function renderCmdUI() {
-  const L = ultTowers(); let h = `<div class="cmdh">⚜ Command Center <small>WASD pan · wheel zoom · 1-9 / ↑↓ / Tab pick a strike · click the map to strike · F / Esc leave</small></div>`;
+  const L = ultTowers(); let h = `<div class="cmdh">⚜ Command Center <small>WASD pan · wheel pick a strike · Shift+wheel zoom · 1-9 / ↑↓ / Tab · click the map to strike · F / Esc leave</small></div>`;
   if (!L.length) h += `<div class="cmdn">No ultimates yet. Upgrade a tower to level 3 and <b>specialize</b> it: each specialized tower unlocks a map-wide strike.</div>`;
   L.forEach((t, i) => { const U = ULTS[t.type], c = ultCd(t); h += `<div class="cmdr ${i === CMD.sel ? 'on' : ''} ${c > 0 ? 'cd' : ''}" data-cs="${i}"><span class="k2">${i + 1}</span><b>${U.i} ${U.n}</b><small>${esc(specOf(t) ? specOf(t).name : TOWERS[t.type].name)} · ${U.d}</small><i>${c > 0 ? Math.ceil(c) + 's' : 'READY'}</i></div>`; });
   const tw = [...TW.values()].map(t => ({ t, f: towerHpRatio(t) })).sort((a, b) => a.f - b.f);
@@ -10659,8 +10659,11 @@ updateHUD = function (dt) {
 const resetGame0m = resetGame;
 resetGame = function () { MECHST.k = 0; MECHST.ready = false; if (ME.veh && isMech(ME.veh.type)) { scene.remove(ME.veh.m.g); ME.veh = ME.vehPrev || null; ME.vehPrev = null; ME.inVeh = false; } MEGA_Q.length = 0; POOLS.length = 0; return resetGame0m(); };
 
-// Shift + mouse wheel in command view scrolls through tower strikes
-document.addEventListener('wheel', e => { if (!ME.cmd || !e.shiftKey) return; e.preventDefault(); e.stopImmediatePropagation(); const d = e.deltaY || e.deltaX; if (d) cmdSelMove(d > 0 ? 1 : -1); }, { passive: false, capture: true });
+// Command view: mouse wheel scrolls through tower strikes, Shift + wheel zooms
+let _cmdWheelT = 0;
+document.addEventListener('wheel', e => { if (!ME.cmd) return; e.preventDefault(); e.stopImmediatePropagation(); const d = e.deltaY || e.deltaX; if (!d) return;
+  if (e.shiftKey) { CMD.zoom = clamp(CMD.zoom + Math.sign(d) * 12, 40, 220); return; }
+  const now = performance.now(); if (now - _cmdWheelT < 90) return; _cmdWheelT = now; cmdSelMove(d > 0 ? 1 : -1); }, { passive: false, capture: true });
 
 // ---------- cockpit frame overlay + C to swap cockpit / outside view ----------
 function mechCockpit(on, D) {
@@ -11023,6 +11026,7 @@ window.__rg.spawnEnemyT = (...a) => spawnEnemy(...a); window.__rg.hitEnemyT = (.
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
+  { v: '3.2.1', d: 'Dec 14, 2026', items: ['Command Center: mouse wheel now scrolls through strikes, Shift + wheel zooms'] },
   { v: '3.2', d: 'Dec 14, 2026', items: ['COLOR TIERS: as the waves climb, tougher versions of the same monsters join the horde. Red, then Blue, then Black, then Gold, each with more health, harder hits and bigger rewards (gold, XP and crowns)', 'Pick your starting wave: once you have reached wave 10, 20, 30... a new game can start there, with extra gold to build your defense', 'Mechs are now true giants: much slower and heavier, with jump jets and a thruster charge (Shift) to close distance', 'Mechs are twice as hard to earn, run out of power twice as fast (75s) and hit about 15% softer', 'Transformations are now a full sequence: the mech crouches and folds, and the vehicle assembles piece by piece with sparks and clanks (and back again)', 'Renamed mech powers: Plasma Axe, Core Overdrive, Rift Gate, Singularity, Titan Leap; the fire mech is now the Scorcher', 'XP now comes from using your hero: your share of each monster\'s health you take down (no overkill, color tiers pay more), healing you give allies and yourself, and support like Rally Cry. Towers, troops, vehicles, mechs and team kill shares no longer level you. Applies to player level and class/race mastery', 'Bosses no longer drop shop gear: weapons, armor and trinkets are bought with crowns only. Monsters still drop one-use pickups (rocket launcher, airstrike, med kits, gold, crown caches)'] },
   { v: '3.1', d: 'Dec 14, 2026', items: ['Every mech now transforms (R) into its own war vehicle: Vanguard becomes a Siege Tank (main cannon + machine gun), Striker a War Bike (twin guns + nitro ram), Dreadnought a long-range Mortar (shells up to 180m + cluster salvo), and Scorcher a Tunnel Drill that burrows untouchable under the monsters and ERUPTS out of the ground', 'Mech meter is slower and fair: it counts how much of each monster\'s health you removed, so overkill from a one-shot build no longer fills it (about 40 monsters\' worth + 1 per wave; bosses count extra)'] },
   { v: '3.0', d: 'Dec 14, 2026', items: ['MECHS REBUILT: bigger, detailed titan-style war machines with about 5x the firepower and 2-3x the armor, 150 seconds of power', 'New kits with giant-robot powers: Vanguard (Plasma Axe, Axe Whirlwind, Core Overdrive invincibility + piercing beam), Striker (chain-lightning Stinger Lance, Sonic Boom, Rift Gate that sends monsters back to the rift), Dreadnought (charged Fusion Blast, Singularity black hole, Orbital Barrage), Scorcher (Flame Sword, Fire Breath, Titan Leap, Primal Rampage)', 'R transforms your mech into vehicle mode to race and ram through monsters', 'Cockpit view: you now pilot from inside the mech so it never blocks your view (C swaps to outside view)', 'Stomps and slams crack the ground instead of drawing a ring', 'In any vehicle, jet or mech the ability bar swaps to that machine\'s weapons and controls (with cooldowns), and the long instruction line and the number-key strip are hidden', 'Jets and gunships now run out of fuel (about 60s, 45s if you hold boost; gunship 75s). When the tank is empty you bail out and float down on a parachute', 'New jet upgrade, Kamikaze Protocol: the empty jet crashes into monsters, then manual kamikaze with B aimed at your crosshair, then a napalm warhead'] },
