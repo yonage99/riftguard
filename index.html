@@ -2995,9 +2995,9 @@ function damageEnemy(e, amt, by, eff) {
 function killEnemy(e, by) {
   if (e.dead) return;
   if (e.T.revive && !e.revived) { e.revived = true; e.hp = e.maxHp * .5; e.stun = 2; e.poisonT = e.burnT = 0; const p = V3(e.pos.x, e.pos.y + 1, e.pos.z); burst(p, 20, COLS.white, 3, .6, .3, { normal: true, grav: 6 }); return; }
-  e.dead = true; if (!e.noGold) G.gold += Math.round(e.T.gold * GOLD_KILL);
+  e.dead = true; const rw = e.rw || 1; if (!e.noGold) G.gold += Math.round(e.T.gold * GOLD_KILL * rw);
   if (e.T.split && G.isHost) for (let i = 0; i < 2; i++) { const r = spawnEnemy(e.T.split, { d: Math.max(0, e.d - i) }); if (e.wild) { r.wild = e.wild; } r.pos.set(e.pos.x + rand(-1, 1), e.pos.y, e.pos.z + rand(-1, 1)); }
-  const m = { t: 'kill', id: e.id, k: by, xp: e.T.xp, g: e.T.gold, ty: e.type };
+  const m = { t: 'kill', id: e.id, k: by, xp: Math.round(e.T.xp * rw), g: Math.round(e.T.gold * rw), ty: e.type, rw };
   const pl = PL.get(by); if (pl) pl.kills = (pl.kills || 0) + 1;
   if (e.T.rival) vmBotKilled(e, by);
   if (G.online) Net.bcast(m); onKill(m);
@@ -3006,7 +3006,7 @@ function onKill(m) {
   const e = EN.get(m.id);
   if (e) { e.dead = true; dieAnim(e); EN.delete(m.id); dmgNum(V3(e.pos.x, e.pos.y + e.T.h + .3, e.pos.z), '+' + m.g + 'g', 'g'); Snd.play('coin', e.pos, .6); }
   const T = ETYPES[m.ty];
-  if (m.k === G.myId) { dropMats(m.ty, T, e ? e.pos : ME.pos); earnCrowns(T.boss ? 40 : T.gold >= 15 ? 2 : 1); gainXP(m.xp); hitMarker('kill'); Snd.play('kill'); ME.kills++; statAdd('kills'); feed(`<b>${esc(PROF.name)}</b> slew a ${T.name}`, true); }
+  if (m.k === G.myId) { dropMats(m.ty, T, e ? e.pos : ME.pos); earnCrowns(Math.round((T.boss ? 40 : T.gold >= 15 ? 2 : 1) * (m.rw || 1))); gainXP(m.xp); hitMarker('kill'); Snd.play('kill'); ME.kills++; statAdd('kills'); feed(`<b>${esc(PROF.name)}</b> slew a ${T.name}`, true); }
   else { gainXP(m.xp * (m.k === 'tw' ? .35 : .3)); if (T.boss) feed(`The ${T.name} has been slain!`); }
   if (T.boss) { statAdd('bosses'); centerMsg(`${T.name.toUpperCase()} SLAIN`, `+${m.g} gold`); Snd.play('win'); saveProf(); }
 }
@@ -3116,7 +3116,7 @@ function updateEnemiesHost(dt) {
   }
 }
 function enemyAttack(e, tgt) {
-  const T = e.T; e.atkAnim = .4; const dmg = T.dmg * diffDmg();
+  const T = e.T; e.atkAnim = .4; const dmg = T.dmg * diffDmg() * (e.dmgMul || 1);
   if (tgt.kind === 'unit' || tgt.kind === 'castle') { fwAttack(e, tgt, dmg); return; }
   if (T.aa && aaAttack(e, tgt, dmg)) { e.atkAnim = .4; return; }
   if (T.ranged && !(T.healer && tgt.kind !== 'player')) {
@@ -3473,7 +3473,7 @@ function requestChest(i) { if (G.isHost) hostChest(i, G.myId); else Net.send({ t
 function hostChest(i, pid) { const c = WORLD.chests[i]; if (!c || c.open) return; c.open = true; const g = 40 + G.wave * 10; G.gold += g; const m = { t: 'chest', i, by: pid, g }; if (G.online) Net.bcast(m); onChest(m); }
 function onChest(m) {
   const c = WORLD.chests[m.i]; c.open = true; Snd.play('chest', V3(c.x, c.y, c.z)); burst(V3(c.x, c.y + 1, c.z), 30, COLS.gold, 5, 1, .4, { up: 2, grav: 6 });
-  if (m.by === G.myId) { gainXP(50 + G.wave * 6); ME.wood += 15; const ir = 2 + (Math.random() * 3 | 0), cr = 1 + (Math.random() < .4 ? 1 : 0); addMat('iron', ir); addMat('crystal', cr); saveProf(); flashCenterSmall(`Treasure! +${m.g} team gold · +15 wood · +${ir} 🔩 · +${cr} 💎`); }
+  if (m.by === G.myId) { charXP(50 + G.wave * 6); ME.wood += 15; const ir = 2 + (Math.random() * 3 | 0), cr = 1 + (Math.random() < .4 ? 1 : 0); addMat('iron', ir); addMat('crystal', cr); saveProf(); flashCenterSmall(`Treasure! +${m.g} team gold · +15 wood · +${ir} 🔩 · +${cr} 💎`); }
   else { const p = PL.get(m.by); if (p) feed(`<b>${esc(p.name)}</b> looted a chest (+${m.g} gold)`); }
 }
 function requestChop(i) { if (G.isHost) hostChop(i); else Net.send({ t: 'chop', i }); }
@@ -6916,7 +6916,7 @@ function makeSnap() {
   return {
     t: 's', g: G.gold, hg: Math.floor(G.hgold || 0), ch: G.core ? [Math.ceil(G.coreHp.def), Math.ceil(G.coreHp.atk)] : 0, l: G.lives, w: G.wave, rf: Math.floor(G.rift), br: G.breaching ? 1 : 0, ph: G.phase === 'build' ? 0 : 1, pt: r2(G.phaseT), rq: G.spawnQ.length + nonWildCount(),
     p: [...PL.values()].map(p => [p.id, r2(p.pos.x), r2(p.pos.y), r2(p.pos.z), r2(p.yaw), r2(p.pitch), Math.round(p.hp), Math.round(p.maxHp), p.alive ? 1 : 0, p.invis ? 1 : 0, r2(p.spd || 0), p.kills || 0, p.deaths || 0, p.lvl || 1, p.atk || 0, Math.max(0, TEAM_CODES.indexOf(p.team || 'def')), p.veh || 0, p.pk || 0, p.cp || 0]),
-    e: [...EN.values()].filter(e => !e.dead).map(e => [e.id, ETYPE_KEYS.indexOf(e.type), r2(e.pos.x), r2(e.pos.y), r2(e.pos.z), r2(e.yaw), Math.round(e.hp), e.maxHp, e.state, e.wild ? 1 : 0, (e.poisonT > 0 ? 1 : 0) | (e.burnT > 0 ? 2 : 0) | (e.slowT > 0 ? 4 : 0) | (e.atkAnim > .3 ? 8 : 0)]),
+    e: [...EN.values()].filter(e => !e.dead).map(e => [e.id, ETYPE_KEYS.indexOf(e.type), r2(e.pos.x), r2(e.pos.y), r2(e.pos.z), r2(e.yaw), Math.round(e.hp), e.maxHp, e.state, e.wild ? 1 : 0, (e.poisonT > 0 ? 1 : 0) | (e.burnT > 0 ? 2 : 0) | (e.slowT > 0 ? 4 : 0) | (e.atkAnim > .3 ? 8 : 0) | ((e.tier || 0) << 4)]),
     s: [...SO.values()].map(s => [s.id, r2(s.pos.x), r2(s.pos.y), r2(s.pos.z), r2(s.tyaw), s.alive ? 1 : 0, s.atk > .25 ? 1 : 0, s.tower.lvl, s.maxHp ? Math.round(s.hp / s.maxHp * 100) : 100])
   };
 }
@@ -6931,7 +6931,7 @@ function applySnap(m) {
   const seen = new Set();
   for (const a of m.e) {
     const id = a[0]; seen.add(id); let e = EN.get(id);
-    if (!e) { e = createEnemy(ETYPE_KEYS[a[1]], id, true); e.pos.set(a[2], a[3], a[4]); e.yaw = a[5]; }
+    if (!e) { e = createEnemy(ETYPE_KEYS[a[1]], id, true); e.pos.set(a[2], a[3], a[4]); e.yaw = a[5]; } if ((a[10] >> 4) && !e.tier) applyTier(e, a[10] >> 4, true);
     e.tpos.set(a[2], a[3], a[4]); e.tyaw = a[5]; e.hp = a[6]; e.maxHp = a[7]; e.state = a[8]; e.wild = a[9] ? {} : null;
     e.poisonT = a[10] & 1 ? .2 : 0; e.burnT = a[10] & 2 ? .2 : 0; e.slowT = a[10] & 4 ? .2 : 0; if (a[10] & 8 && e.atkAnim <= 0) e.atkAnim = .4;
   }
@@ -9405,7 +9405,7 @@ function prClose(r, byPid) {
     if (prMode() === 'coop') { const g = 80 + G.wave * 12; G.gold += g; const mm = { t: 'rsmash', g, by: byPid }; if (G.online) Net.bcast(mm); onRSmash(mm); } }
   prSync(true);
 }
-function onRSmash(m) { earnCrowns(12 + Math.round(G.wave * .5), 'rift smashed'); if (m.by === G.myId) gainXP(60 + G.wave * 8); feed(`🌀 Rift closed: +${m.g} team gold`); }
+function onRSmash(m) { earnCrowns(12 + Math.round(G.wave * .5), 'rift smashed'); if (m.by === G.myId) charXP(60 + G.wave * 8); feed(`🌀 Rift closed: +${m.g} team gold`); }
 function hostRiftHit(id, a, pid) {
   const r = PR.list.get(id), pl = PL.get(pid); if (!r || !pl) return; if (r.fac && (pl.team || 'def') === r.fac) return;
   r.hp -= Math.min(a, 400); if (r.hp <= 0) prClose(r, pid);
@@ -9898,7 +9898,7 @@ function bossGear() {
 const onKill0bt = onKill;
 onKill = function (m) {
   const r = onKill0bt(m); const T = ETYPES[m.ty];
-  if (T && T.boss) { const cr = 60 + (G.wave || 1) * 8; earnCrowns(cr, 'boss slain'); gainXP(300 + G.wave * 20); const it = bossGear(); saveProf();
+  if (T && T.boss) { const cr = 60 + (G.wave || 1) * 8; earnCrowns(cr, 'boss slain'); gainXP(300 + G.wave * 20); const it = null; saveProf();
     setTimeout(() => { centerMsg('👑 BOSS LOOT', `+${cr} crowns${it ? ` · New gear: ${it.name || it.n}` : ''} · loot crates dropped!`); Snd.play('level'); }, 900); }
   return r;
 };
@@ -10135,22 +10135,22 @@ damageEnemy = function (e, amt, by, opts) { if (e && e.charm > 0 && (by === 'tw'
 const updateHUD2bt = updateHUD;
 updateHUD = function (dt) { const r = updateHUD2bt(dt); const el = document.getElementById('clickAim'); if (el && el.style.display !== 'none' && (locked || uiBlocking() || !$('pause').classList.contains('hidden') || G.state !== 'play')) el.style.display = 'none'; return r; };
 // ================= MECHS: earned with on-foot damage, called down from orbit =================
-const mechNeed = () => 40 + (G.wave || 0);   // 'monster-worths' of on-foot damage: overkill never counts, a boss counts as 8
-const MECH_POWER = 150;     // seconds of power after landing
-// Titan-sized war machines. Looks: heavy industrial titans. Powers: inspired by the giant robots of Transformers.
+const mechNeed = () => 80 + 2 * (G.wave || 0);   // 'monster-worths' of on-foot damage: overkill never counts, a boss counts as 8
+const MECH_POWER = 75;     // seconds of power after landing
+// Titan-sized war machines: heavy, slow, armored, with jump jets and devastating powers.
 const MECHS = {
-  prime: { n: 'Vanguard', i: '🛡', col: '#5b6672', col2: '#c22a2a', glow: '#7fd8ff', hp: 16000, spd: 12, armor: .4, scale: 1.6,
-    d: 'The leader. Heavy ion rifle, a giant energy axe, a blade whirlwind, and Matrix Overdrive: 12 seconds of invincibility and a piercing beam.',
-    w: { lmb: 'Ion Rifle', rmb: 'Energon Axe', q: 'Axe Whirlwind', e: 'Matrix Overdrive', r: 'Transform: Hauler' }, cd: { rmb: .9, q: 12, e: 40 } },
-  stinger: { n: 'Striker', i: '⚡', col: '#d8a91e', col2: '#1c1c1e', glow: '#ffe14a', hp: 11000, spd: 18, armor: .25, scale: 1.4,
-    d: 'The fast one. Twin blasters, a Stinger Lance that chains lightning, a Sonic Boom that blasts monsters away, and a Space Bridge that sends them back to the rift.',
-    w: { lmb: 'Twin Blasters', rmb: 'Stinger Lance', q: 'Sonic Boom', e: 'Space Bridge', r: 'Transform: Racer' }, cd: { rmb: 2.5, q: 8, e: 35 } },
-  bastion: { n: 'Dreadnought', i: '💥', col: '#3b3e46', col2: '#7a2ad8', glow: '#c06bff', hp: 22000, spd: 9, armor: .5, scale: 1.8,
-    d: 'The heavy. Fusion cannons, a chargeable Fusion Blast, a Dark Energon black hole, and an Orbital Barrage that flattens an area.',
-    w: { lmb: 'Fusion Cannons', rmb: 'Fusion Blast (hold, release)', q: 'Dark Energon Vortex', e: 'Orbital Barrage', r: 'Transform: Tank' }, cd: { rmb: 2.5, q: 16, e: 35 } },
-  mender: { n: 'Ravager', i: '🦖', col: '#4c4a3e', col2: '#e0601a', glow: '#ff8a2a', hp: 18000, spd: 13, armor: .45, scale: 1.7,
-    d: 'The beast. Flame sword, fire breath, a Dino Leap that smashes down from the sky, and Primal Rampage: grows huge, every step is an earthquake.',
-    w: { lmb: 'Flame Sword', rmb: 'Fire Breath (hold)', q: 'Dino Leap', e: 'Primal Rampage', r: 'Transform: Beast Run' }, cd: { rmb: 0, q: 7, e: 40 } },
+  prime: { n: 'Vanguard', i: '🛡', col: '#5b6672', col2: '#c22a2a', glow: '#7fd8ff', hp: 16000, spd: 6.5, armor: .4, scale: 1.6,
+    d: 'The leader. Heavy ion rifle, a giant energy axe, a blade whirlwind, and Core Overdrive: 12 seconds of invincibility and a piercing beam.',
+    w: { lmb: 'Ion Rifle', rmb: 'Plasma Axe', q: 'Axe Whirlwind', e: 'Core Overdrive', r: 'Transform: Hauler' }, cd: { rmb: .9, q: 12, e: 40 } },
+  stinger: { n: 'Striker', i: '⚡', col: '#d8a91e', col2: '#1c1c1e', glow: '#ffe14a', hp: 11000, spd: 8.5, armor: .25, scale: 1.4,
+    d: 'The fast one. Twin blasters, a Stinger Lance that chains lightning, a Sonic Boom that blasts monsters away, and a Rift Gate that sends them back to the rift.',
+    w: { lmb: 'Twin Blasters', rmb: 'Stinger Lance', q: 'Sonic Boom', e: 'Rift Gate', r: 'Transform: Racer' }, cd: { rmb: 2.5, q: 8, e: 35 } },
+  bastion: { n: 'Dreadnought', i: '💥', col: '#3b3e46', col2: '#7a2ad8', glow: '#c06bff', hp: 22000, spd: 5, armor: .5, scale: 1.8,
+    d: 'The heavy. Fusion cannons, a chargeable Fusion Blast, a Singularity black hole, and an Orbital Barrage that flattens an area.',
+    w: { lmb: 'Fusion Cannons', rmb: 'Fusion Blast (hold, release)', q: 'Singularity', e: 'Orbital Barrage', r: 'Transform: Tank' }, cd: { rmb: 2.5, q: 16, e: 35 } },
+  mender: { n: 'Scorcher', i: '🦖', col: '#4c4a3e', col2: '#e0601a', glow: '#ff8a2a', hp: 18000, spd: 7, armor: .45, scale: 1.7,
+    d: 'The beast. Flame sword, fire breath, a Titan Leap that smashes down from the sky, and Primal Rampage: grows huge, every step is an earthquake.',
+    w: { lmb: 'Flame Sword', rmb: 'Fire Breath (hold)', q: 'Titan Leap', e: 'Primal Rampage', r: 'Transform: Beast Run' }, cd: { rmb: 0, q: 7, e: 40 } },
 };
 const MECH_IDS = Object.keys(MECHS);
 for (const id of MECH_IDS) {
@@ -10314,7 +10314,7 @@ nearBay = function () {
 
 // ---------- piloting ----------
 const mechHost = () => !G.online || G.isHost;
-function mechDmgMul(v) { return (v.overdrive > G.time ? 2 : 1) * (v.rampage > G.time ? 1.5 : 1); }
+function mechDmgMul(v) { return .85 * (v.overdrive > G.time ? 2 : 1) * (v.rampage > G.time ? 1.5 : 1); }
 function mechShot(st, p, speed, dmg, col, kind = 'bolt', splash = 0) {
   const dir = p.clone().sub(st).normalize(); const v = ME.veh, mul = v ? mechDmgMul(v) : 1;
   spawnProj({ kind, col, pos: st, vel: dir.clone().multiplyScalar(speed), life: 3, rad: .6, onHit: (e, hp, head) => {
@@ -10340,18 +10340,18 @@ function updateMech(v, dt) {
   if (v.drop) return;
   const ramp = v.rampage > G.time, S = D.scale * (ramp ? 1.6 : 1); m.body.scale.setScalar(lerp(m.body.scale.x, S, Math.min(1, dt * 4)));
   // R: transform into vehicle mode and back
-  if (keys.KeyR && !v.rDown && v.cds.r <= 0 && !ramp) { v.veh = !v.veh; v.cds.r = .8; Snd.play(v.veh ? 'dash' : 'clang'); burst(V3(v.pos.x, v.pos.y + 3, v.pos.z), 30, COLS.cyan, 5, .4, .5); flashCenterSmall(v.veh ? `${ALT[v.mech].i} ${ALT[v.mech].n} — ${ALT[v.mech].tip}` : '🤖 Robot mode'); }
-  v.rDown = !!keys.KeyR; v.fold = lerp(v.fold || 0, v.veh ? 1 : 0, Math.min(1, dt * 7));
+  if (keys.KeyR && !v.rDown && v.cds.r <= 0 && !ramp) { v.veh = !v.veh; v.cds.r = 1.3; v.xfClang = 0; Snd.play(v.veh ? 'dash' : 'clang'); burst(V3(v.pos.x, v.pos.y + 3, v.pos.z), 30, COLS.cyan, 5, .4, .5); flashCenterSmall(v.veh ? `${ALT[v.mech].i} ${ALT[v.mech].n} — ${ALT[v.mech].tip}` : '🤖 Robot mode'); }
+  v.rDown = !!keys.KeyR; v.fold = clamp((v.fold || 0) + (v.veh ? 1 : -1) * dt / 1.1, 0, 1); const xf = v.fold > .02 && v.fold < .98;
   const cy = ME.yaw + Math.PI, fx = Math.sin(cy), fz = Math.cos(cy), rx = -Math.cos(cy), rz = Math.sin(cy);
   const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
   let mx, mz;
   if (v.veh) { mx = fx * Math.max(0, f + .2) ; mz = fz * Math.max(0, f + .2); } // vehicle mode always rolls forward where you look
   else { mx = fx * f + rx * s; mz = fz * f + rz * s; const ml = Math.hypot(mx, mz); if (ml > 0) { mx /= ml; mz /= ml; } }
   const dash = v.dashT > 0; v.dashT = (v.dashT || 0) - dt;
-  if ((keys.ShiftLeft || keys.ShiftRight) && v.cds.dash <= 0 && !dash) { v.cds.dash = 2.5; v.dashT = .35; v.dashDir = (mx || mz) ? [mx, mz] : [fx, fz]; Snd.play('dash'); shake(.15); }
+  if ((keys.ShiftLeft || keys.ShiftRight) && v.cds.dash <= 0 && !dash) { v.cds.dash = 2.5; v.dashT = .45; v.dashDir = (mx || mz) ? [mx, mz] : [fx, fz]; Snd.play('dash'); shake(.25); for (let i = 0; i < 3; i++) burst(V3(v.pos.x - fx * 2, v.pos.y + 5, v.pos.z - fz * 2), 12, COLS.fire2, 6, .4, .8, { drag: 2 }); }
   const sp = D.spd * (v.veh ? ALT[v.mech].spd * (v.nitro > G.time ? 1.6 : 1) : 1) * (ramp ? 1.4 : 1) * (v.spin > G.time ? .8 : 1);
-  const tvx = dash ? v.dashDir[0] * sp * 3 : mx * sp, tvz = dash ? v.dashDir[1] * sp * 3 : mz * sp;
-  const k = Math.min(1, dt * (dash ? 12 : v.veh ? 3 : 6)); v.mvx = lerp(v.mvx, tvx, k); v.mvz = lerp(v.mvz, tvz, k);
+  const tvx = xf ? 0 : dash ? v.dashDir[0] * sp * 4.5 : mx * sp, tvz = xf ? 0 : dash ? v.dashDir[1] * sp * 4.5 : mz * sp;
+  const k = Math.min(1, dt * (dash ? 10 : v.veh ? 2.2 : 2.6)); v.mvx = lerp(v.mvx, tvx, k); v.mvz = lerp(v.mvz, tvz, k);
   v.pos.x += v.mvx * dt; v.pos.z += v.mvz * dt; collide(v.pos, 1.6 * S, 5 * S); mapClamp(v.pos, 4);
   const gy = heightAt(v.pos.x, v.pos.z); v.vy -= 30 * dt;
   if (keys.Space && !v.veh && (v.jet ?? 1) > 0) { v.vy = Math.max(v.vy, 10); v.jet = (v.jet ?? 1) - dt * .6; if (Math.random() < dt * 40) burst(V3(v.pos.x, v.pos.y + 3 * S, v.pos.z), 3, COLS.fire2, 3, .3, .6); }
@@ -10362,8 +10362,8 @@ function updateMech(v, dt) {
   const spd = Math.hypot(v.mvx, v.mvz); if (spd > 1) v.yaw += angDiff(v.yaw, Math.atan2(v.mvx, v.mvz)) * Math.min(1, dt * (v.veh ? 3 : 6)); else v.yaw += angDiff(v.yaw, cy) * Math.min(1, dt * 2);
   // walk cycle (folded flat in vehicle mode)
   const fo = v.fold; v.step += spd * dt * .4 / S; const sw = Math.sin(v.step) * Math.min(1, spd / 6) * .55 * (1 - fo);
-  m.legs[0].rotation.x = sw - fo * 1.4; m.legs[1].rotation.x = -sw - fo * 1.4; m.legs[0].knee.rotation.x = Math.max(0, -sw) * 1.2 + fo * 2.6; m.legs[1].knee.rotation.x = Math.max(0, sw) * 1.2 + fo * 2.6;
-  m.hips.position.y = 4 - fo * 2.9; m.turret.rotation.x = fo * 1.25; m.wheels.visible = false; altTick(v, m, dt, spd, cy);
+  const fl = Math.min(1, fo / .55); m.legs[0].rotation.x = sw - fl * 1.4; m.legs[1].rotation.x = -sw - fl * 1.4; m.legs[0].knee.rotation.x = Math.max(0, -sw) * 1.2 + fl * 2.6; m.legs[1].knee.rotation.x = Math.max(0, sw) * 1.2 + fl * 2.6;
+  m.hips.position.y = 4 - fl * 2.9; m.turret.rotation.x = fl * 1.25; m.wheels.visible = false; altTick(v, m, dt, spd, cy);
   m.body.position.y = Math.abs(Math.cos(v.step)) * .2 * Math.min(1, spd / 6) * (1 - fo);
   // footsteps: crush small monsters; in Primal Rampage every step is a quake
   if (!v.veh && spd > 3 && Math.floor(v.step / Math.PI) !== v.lastStep) { v.lastStep = Math.floor(v.step / Math.PI); const side = v.lastStep % 2 ? 1 : -1;
@@ -10379,7 +10379,7 @@ function updateMech(v, dt) {
   const ax = clamp(-ME.pitch, -.7, .9) * (1 - fo); m.arms[0].rotation.x = ax - (v.atk > 0 && (v.mech === 'prime') ? Math.sin(v.atk / .35 * Math.PI) * 1.6 : 0); m.arms[1].rotation.x = ax - (v.atk > 0 && v.mech === 'mender' ? Math.sin(v.atk / .35 * Math.PI) * 1.8 : 0);
   m.g.position.copy(v.pos); m.g.rotation.set(0, v.yaw, 0);
   if (v.fx) { v.fx.visible = v.overdrive > G.time || v.rampage > G.time; if (v.fx.visible) v.fx.rotation.y += dt * 2; }
-  if (v.third) { m.g.visible = true; vehicleCamera(v, (v.veh ? 16 : 15) * S / 1.6 + 4, (v.veh ? 5 : 8.5) * S / 1.6); mechCockpit(false); }
+  if (v.third || xf) { m.g.visible = true; vehicleCamera(v, (v.veh ? 16 : 15) * S / 1.6 + 4, (v.veh ? 5 : 8.5) * S / 1.6); mechCockpit(false); }
   else { // inside the cockpit: the mech hides itself so nothing blocks your view
     m.g.visible = false; const ch = lerp(5.9 * S, ALT[v.mech].cam * D.scale, fo), fw = 1.2 * S; camera.position.set(v.pos.x + Math.sin(cy) * fw, v.pos.y + ch + m.body.position.y, v.pos.z + Math.cos(cy) * fw);
     camera.rotation.set(ME.pitch, ME.yaw, 0); camera.fov = lerp(camera.fov, SET.fov + 8, .1); camera.updateProjectionMatrix(); mechCockpit(true, D); }
@@ -10428,16 +10428,16 @@ function mechWeapons(v, D, m, dt) {
       const a = V3(v.pos.x, v.pos.y + 5, v.pos.z); for (let i = 0; i < 6; i++) { const ang = ME.yaw + Math.PI + (i - 2.5) * .18; fxTracer(a, V3(a.x + Math.sin(ang) * 28, a.y - 3, a.z + Math.cos(ang) * 28), '#fff6c0', .5, .25); }
       burst(a, 60, COLS.white, 14, .4, .5, { drag: 2 }); Snd.play('vboom'); shake(.4); flashCenterSmall('🔊 SONIC BOOM'); }
     else if (id === 'bastion') { const c = p.clone(); v.vortex = { c, t: 0 }; const mt = new THREE.MeshBasicMaterial({ color: '#12001f' }); const ball = new THREE.Mesh(new THREE.SphereGeometry(2.2, 16, 12), mt); ball.position.set(c.x, c.y + 4, c.z); scene.add(ball); v.vortex.ball = ball;
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(3.4, .35, 8, 30), new THREE.MeshBasicMaterial({ color: '#c06bff', transparent: true, opacity: .8, blending: THREE.AdditiveBlending })); halo.position.copy(ball.position); scene.add(halo); v.vortex.halo = halo; Snd.play('magic'); flashCenterSmall('🕳 DARK ENERGON VORTEX'); }
-    else { const L = Math.min(45, Math.hypot(p.x - v.pos.x, p.z - v.pos.z)); const dx = p.x - v.pos.x, dz = p.z - v.pos.z, d = Math.hypot(dx, dz) || 1; const b = V3(v.pos.x + dx / d * L, 0, v.pos.z + dz / d * L); b.y = heightAt(b.x, b.z); v.leap = { a: v.pos.clone(), b, t: 0, dur: .85 }; Snd.play('dash'); flashCenterSmall('🦖 DINO LEAP'); }
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(3.4, .35, 8, 30), new THREE.MeshBasicMaterial({ color: '#c06bff', transparent: true, opacity: .8, blending: THREE.AdditiveBlending })); halo.position.copy(ball.position); scene.add(halo); v.vortex.halo = halo; Snd.play('magic'); flashCenterSmall('🕳 SINGULARITY'); }
+    else { const L = Math.min(45, Math.hypot(p.x - v.pos.x, p.z - v.pos.z)); const dx = p.x - v.pos.x, dz = p.z - v.pos.z, d = Math.hypot(dx, dz) || 1; const b = V3(v.pos.x + dx / d * L, 0, v.pos.z + dz / d * L); b.y = heightAt(b.x, b.z); v.leap = { a: v.pos.clone(), b, t: 0, dur: .85 }; Snd.play('dash'); flashCenterSmall('🦖 TITAN LEAP'); }
   }
   // ---- E: ultimate ----
   if (keys.KeyE && v.cds.e <= 0) {
     v.cds.e = C.e;
-    if (id === 'prime') { v.overdrive = G.time + 12; v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .5); mechAura(v, '#7fd8ff'); const n = mechHealTowers(v.pos, 40, .5); centerMsg('MATRIX OVERDRIVE', `Invincible for 12s · double damage · piercing beam${n ? ` · ${n} towers repaired` : ''}`); Snd.play('win'); shake(.4); }
+    if (id === 'prime') { v.overdrive = G.time + 12; v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .5); mechAura(v, '#7fd8ff'); const n = mechHealTowers(v.pos, 40, .5); centerMsg('CORE OVERDRIVE', `Invincible for 12s · double damage · piercing beam${n ? ` · ${n} towers repaired` : ''}`); Snd.play('win'); shake(.4); }
     else if (id === 'stinger') { const c = p.clone(); const ring = new THREE.Mesh(new THREE.TorusGeometry(9, .8, 10, 40), new THREE.MeshBasicMaterial({ color: '#7fd8ff', transparent: true, opacity: .85, blending: THREE.AdditiveBlending })); ring.rotation.x = Math.PI / 2; ring.position.set(c.x, c.y + .6, c.z); scene.add(ring);
       const disc = new THREE.Mesh(new THREE.CircleGeometry(9, 40), new THREE.MeshBasicMaterial({ color: '#0a2a5a', transparent: true, opacity: .7, side: THREE.DoubleSide })); disc.rotation.x = -Math.PI / 2; disc.position.set(c.x, c.y + .5, c.z); scene.add(disc);
-      v.bridge = { c, t: 0, ring, disc }; Snd.play('magic'); flashCenterSmall('🌀 SPACE BRIDGE — monsters in the portal get sent back to the rift'); }
+      v.bridge = { c, t: 0, ring, disc }; Snd.play('magic'); flashCenterSmall('🌀 RIFT GATE — monsters in the portal get sent back to the rift'); }
     else if (id === 'bastion') { v.barrage = { c: p.clone(), t: 0, n: 40 }; Snd.play('horn'); flashCenterSmall('☄ ORBITAL BARRAGE INCOMING'); }
     else { v.rampage = G.time + 14; mechAura(v, '#ff6a1a'); for (const e of mechTargets(v.pos, 30, 60)) hitEnemy(e, 300, { abil: true, quiet: true, eff: { stun: 3 } }); groundCrack(v.pos, 14, true); Snd.play('rage'); shake(.8); centerMsg('PRIMAL RAMPAGE', 'Huge for 14s · every step is an earthquake · half damage taken'); }
   }
@@ -10449,7 +10449,7 @@ function mechWeapons(v, D, m, dt) {
     if (X.t > 4) { explodeAt(V3(X.c.x, X.c.y + 2, X.c.z), 16, 3000 * mul, { stun: 2 }, 'arcane', true); groundCrack(X.c, 14, true); scene.remove(X.ball); scene.remove(X.halo); X.ball.geometry.dispose(); X.halo.geometry.dispose(); v.vortex = null; shake(.6); } }
   if (v.bridge) { const B = v.bridge; B.t += dt; B.ring.rotation.z += dt * 4; B.disc.material.opacity = .7 * Math.min(1, B.t * 2);
     if (B.t > 1.2 && !B.done) { B.done = true; let n = 0; for (const e of mechTargets(B.c, 10, 80)) { if (e.T.boss) { hitEnemy(e, 4000 * mul, { abil: true }); continue; } hitEnemy(e, 600 * mul, { abil: true, quiet: true }); if (mechHost() && !e.dead && !e.wild) { e.d = Math.max(0, e.d * .2); ePath(e, e.d, _tmpT); e.pos.set(_tmpT.x, heightAt(_tmpT.x, _tmpT.z), _tmpT.z); e.stun = 1.5; n++; } }
-      burst(V3(B.c.x, B.c.y + 2, B.c.z), 80, COLS.cyan, 10, .6, .7, { up: 1 }); Snd.play('blink'); if (n) flashCenterSmall(`🌀 Space Bridge sent ${n} monsters back to the rift!`); }
+      burst(V3(B.c.x, B.c.y + 2, B.c.z), 80, COLS.cyan, 10, .6, .7, { up: 1 }); Snd.play('blink'); if (n) flashCenterSmall(`🌀 Rift Gate sent ${n} monsters back to the rift!`); }
     if (B.t > 2) { scene.remove(B.ring); scene.remove(B.disc); B.ring.geometry.dispose(); B.disc.geometry.dispose(); v.bridge = null; } }
   if (v.barrage) { const Bg = v.barrage; Bg.t -= dt; while (Bg.n > 0 && Bg.t <= 0) { Bg.t += .15; Bg.n--; const tg = mechTargets(Bg.c, 22, 20); const e = tg.length && Math.random() < .6 ? tg[Math.floor(Math.random() * tg.length)] : null;
       const b = e ? V3(e.pos.x + rand(-2, 2), 0, e.pos.z + rand(-2, 2)) : V3(Bg.c.x + rand(-18, 18), 0, Bg.c.z + rand(-18, 18)); b.y = heightAt(b.x, b.z); const a = V3(b.x + 15, b.y + 70, b.z - 10), dur = .9;
@@ -10855,16 +10855,29 @@ function buildAlt(id) {
     for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; R(box(.18, .14, 2.6, haz, Math.cos(a) * .8, Math.sin(a) * .8, 1.2, S, false), 0, 0, a).rotation.y = -Math.cos(a) * .3; }
     const m = new THREE.Group(); m.position.set(0, 1.4, 4.5); H.add(m); A.mz.push(m);
   }
+  // remember where every piece belongs so the transformation can assemble it piece by piece
+  const host = A.hull || g; A.parts = host.children.map((o, i, all) => ({ o, home: o.position.clone(), rot: o.rotation.clone(), d: .45 * i / Math.max(1, all.length - 1),
+    from: V3(o.position.x * .25 + rand(-.6, .6), o.position.y + 3.5 + rand(0, 2.5), o.position.z * .25 + rand(-.6, .6)), spin: V3(rand(-3, 3), rand(-3, 3), rand(-3, 3)), done: false }));
   return A;
 }
+const easeBack = u => { const c = 1.7; return 1 + (c + 1) * Math.pow(u - 1, 3) + c * Math.pow(u - 1, 2); };
 const buildMechModel0t = buildMechModel;
 buildMechModel = function (id) { const m = buildMechModel0t(id); m.alt = buildAlt(id); m.g.add(m.alt.g); return m; };
 
 // per-frame alt-mode animation
 function altTick(v, m, dt, spd, cy) {
   const A = m.alt, fo = v.fold, D = MECHS[v.mech]; if (!A) return;
-  const on = fo > .5; if (m.body.visible === on) m.body.visible = !on; if (A.g.visible !== on) A.g.visible = on; if (!on) return;
-  A.g.scale.setScalar(D.scale * Math.min(1, .35 + (fo - .5) * 1.4));
+  // transformation: the robot crouches and folds, then the vehicle assembles out of its torso piece by piece (and the reverse)
+  const S = D.scale * (v.rampage > G.time ? 1.6 : 1), rb = fo < .6, al = fo > .3, k = clamp(fo / .6, 0, 1);
+  if (m.body.visible !== rb) m.body.visible = rb; if (rb) m.body.scale.set(S * (1 - .25 * k), S * (1 - .55 * k), S * (1 - .25 * k));
+  if (A.g.visible !== al) A.g.visible = al; A.g.scale.setScalar(D.scale);
+  const q = clamp((fo - .3) / .7, 0, 1), moving = fo > .02 && fo < .98;
+  for (const P of A.parts) { const u = clamp((q - P.d) / .55, 0, 1), e = u >= 1 ? 1 : easeBack(u);
+    P.o.position.lerpVectors(P.from, P.home, e); P.o.scale.setScalar(Math.max(.001, Math.min(1, u * 1.8)));
+    if (P.o !== A.turret) P.o.rotation.set(P.rot.x + P.spin.x * (1 - e), P.rot.y + P.spin.y * (1 - e), P.rot.z + P.spin.z * (1 - e));
+    const dn = u >= 1; if (dn !== P.done) { P.done = dn; if (moving && Math.random() < .35) { Snd.play('clang', v.pos, .35); burst(P.o.getWorldPosition(V3()), 6, COLS.fire2, 4, .25, .35); } } }
+  if (moving) { if (Math.random() < dt * 20) burst(V3(v.pos.x + rand(-2, 2), v.pos.y + 2 + rand(0, 3), v.pos.z + rand(-2, 2)), 4, Math.random() < .5 ? COLS.fire2 : COLS.cyan, 5, .25, .3); if (Math.random() < dt * 4) shake(.06); }
+  if (!al) return;
   for (const w of A.wheels) w.rotation.x += spd * dt / .9;
   const aimY = angDiff(0, cy - v.yaw);
   if (A.turret) A.turret.rotation.y += angDiff(A.turret.rotation.y, aimY) * Math.min(1, dt * 6);
@@ -10880,7 +10893,7 @@ const vehicleDamage0t = vehicleDamage;
 vehicleDamage = function (a) { const v = ME.veh; if (v && v.mech === 'mender' && v.veh) return; return vehicleDamage0t(a); };
 
 function altWeapons(v, D, m, dt, mul) {
-  const A = m.alt, id = v.mech; if (!A || v.fold < .6) return; v.cds.alt = (v.cds.alt ?? 0);
+  const A = m.alt, id = v.mech; if (!A || v.fold < .97) return; v.cds.alt = (v.cds.alt ?? 0);
   const muz = (i = 0) => A.mz[i % A.mz.length].getWorldPosition(V3());
   if (id === 'prime') {
     if (mouse.l && v.fireCd <= 0) { v.fireCd = .85; v.recoil = 1; const p = vehAimPoint(400).p; mechShot(muz(0), p, 220, 2200, '#ffb040', 'rocket', 8); fxExplosion(muz(0), 1.2); flashLight(muz(0), '#ffb040', 60, .12); Snd.play('cannon'); shake(.35); }
@@ -10900,11 +10913,119 @@ function altWeapons(v, D, m, dt, mul) {
   }
 }
 
+// ================= color tiers: same monsters, tougher colors as the waves climb =================
+// Tier 0 is the normal look. Each color up hits harder, has more health and pays more.
+const TIERS = [
+  { n: '', c: null, hp: 1, dmg: 1, rw: 1 },
+  { n: 'Red', c: '#c8281e', hp: 1.7, dmg: 1.3, rw: 1.8 },
+  { n: 'Blue', c: '#2450d8', hp: 2.8, dmg: 1.6, rw: 2.8 },
+  { n: 'Black', c: '#1a1420', hp: 4.5, dmg: 2.1, rw: 4.5, glow: '#a040ff' },
+  { n: 'Gold', c: '#e8b020', hp: 7, dmg: 2.8, rw: 7, glow: '#ffe070' },
+];
+// chance of each tier on a given wave (a blend: most monsters stay normal, harder colors creep in)
+function tierRoll(w) {
+  const p = [0, clamp((w - 4) / 22, 0, .45), clamp((w - 12) / 32, 0, .32), clamp((w - 22) / 45, 0, .22), clamp((w - 35) / 60, 0, .14)];
+  const tot = p[1] + p[2] + p[3] + p[4], cap = Math.min(.6, .3 + w / 200); if (tot > cap) for (let t = 1; t <= 4; t++) p[t] *= cap / tot;
+  const r = Math.random(); let acc = 0; for (let t = 4; t >= 1; t--) { acc += p[t]; if (r < acc) return t; } return 0;
+}
+function tintEnemy(e, t) {
+  const T = TIERS[t]; if (!T || !T.c || !e.m) return; const c = new THREE.Color(T.c);
+  e.m.g.traverse(o => { if (!o.isMesh || !o.material || o.material.isMeshBasicMaterial) return; const mats = Array.isArray(o.material) ? o.material : [o.material];
+    const nm = mats.map(m0 => { if (m0.emissiveIntensity > 1) return m0; const m = m0.clone(); if (m.color) m.color.lerp(c, .72); if (T.glow && m.emissive) { m.emissive.set(T.glow); m.emissiveIntensity = .18; } return m; });
+    o.material = Array.isArray(o.material) ? nm : nm[0]; });
+}
+function applyTier(e, t, remote) {
+  if (!t || e.tier) return; const T = TIERS[t]; e.tier = t; e.dmgMul = T.dmg; e.rw = T.rw;
+  if (!remote) { e.hp = e.maxHp = Math.round(e.maxHp * T.hp); }
+  tintEnemy(e, t);
+}
+const TIER_SEEN = new Set();
+const spawnEnemy0tr = spawnEnemy;
+spawnEnemy = function (type, opts = {}) {
+  const e = spawnEnemy0tr(type, opts);
+  if (!opts.wild && !opts.quiet && !e.T.mega && !e.T.rival && G.mode === 'coop' && !isVMode() && !isHub()) {
+    const t = tierRoll(G.wave || 0); if (t) { applyTier(e, t);
+      if (!TIER_SEEN.has(t)) { TIER_SEEN.add(t); const T = TIERS[t]; flashCenterSmall(`<span style="color:${T.c === '#1a1420' ? '#b070ff' : T.c}">⚠ ${T.n.toUpperCase()} monsters are joining the horde</span> — ${T.hp}× health, ${T.dmg}× damage, ${T.rw}× rewards`); } } }
+  return e;
+};
+const resetGame0tr = resetGame;
+resetGame = function () { TIER_SEEN.clear(); return resetGame0tr.apply(this, arguments); };
+
+// ================= start wave picker: once you have reached a wave, new games can start there =================
+function bestWave() {
+  let b = PROF.bestWave || 0; try { for (const h of histAll()) b = Math.max(b, h.wave || 0); } catch (e) { } if (PROF.run) b = Math.max(b, PROF.run.w || 0); return b;
+}
+function pickStartWave(done) {
+  const best = bestWave(); if (best < 10) { done(1); return; }
+  const opts = [1]; for (let w = 10; w <= best; w += 10) opts.push(w);
+  let el = $('waveStart'); if (!el) { el = document.createElement('div'); el.id = 'waveStart'; el.className = 'modal'; document.body.appendChild(el); }
+  el.classList.remove('hidden'); releaseInput && releaseInput();
+  el.innerHTML = `<div class="modalbox" style="width:min(520px,94vw);text-align:center"><h2>⚔ Choose your starting wave</h2>
+    <div style="margin:6px 0 14px;opacity:.85;line-height:1.5">Your best is <b>wave ${best}</b>. Start later for tougher, more colorful monsters and bigger rewards.<br><small>You get extra gold to build your defense.</small></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px">${opts.map(w => { const t = w < 8 ? 0 : w < 18 ? 1 : w < 30 ? 2 : w < 42 ? 3 : 4, T = TIERS[t];
+      return `<button class="btn ${w === 1 ? 'prim' : ''}" data-ws="${w}" style="padding:10px 4px;border-color:${T.c || 'var(--line)'}"><b style="font-size:18px">Wave ${w}</b><br><small style="color:${T.c && T.c !== '#1a1420' ? T.c : T.c ? '#b070ff' : '#cfe'}">${w === 1 ? 'Normal start' : `up to ${T.n} monsters`}</small></button>`; }).join('')}</div>
+    <button class="btn ghost" id="wsCancel" style="margin-top:12px">Cancel</button></div>`;
+  el.querySelectorAll('[data-ws]').forEach(b => b.onclick = () => { el.classList.add('hidden'); done(+b.dataset.ws); });
+  $('wsCancel').onclick = () => el.classList.add('hidden');
+}
+const startSolo0tr = startSolo;
+startSolo = function (online) {
+  const args = arguments;
+  if (G.mode !== 'coop' || G.core || G.cont || G._ws) { G._ws = false; return startSolo0tr.apply(this, args); }
+  pickStartWave(w => { G._ws = true; startSolo0tr.apply(this, args); G._ws = false;
+    if (w > 1) { G.wave = w - 1; G.gold += Math.round((w - 1) * 110); G.phaseT = Math.max(G.phaseT || 0, 60); flashCenterSmall(`⚔ Starting at wave ${w} — +${Math.round((w - 1) * 110)} gold to build your defense`); } });
+};
+// track the best wave reached
+let _bwLast = 0;
+const updateHUD6bt = updateHUD;
+updateHUD = function (dt) { const r = updateHUD6bt(dt);
+  if (G.state === 'play' && G.mode === 'coop' && !G.core && G.wave > (PROF.bestWave || 0)) { PROF.bestWave = G.wave; if (G.wave !== _bwLast) { _bwLast = G.wave; saveProf(); } }
+  return r; };
+window.__rg.TIERS = TIERS; window.__rg.applyTier = applyTier;
+
+// ================= XP only from using your character =================
+// Player level and class/race mastery grow from what YOUR hero does on foot: the share of monster health you
+// remove (overkill never counts), healing you give, and support you provide. Towers, troops, vehicles, mechs
+// and team kill shares no longer give XP.
+const CX = { pool: 0, open: false, dmg: 0, heal: 0 };
+function charOk() { return ME.alive && !ME.inVeh && ME.manned < 0 && !ME.cmd && !isPvP(); }
+function charXP(n) { if (n > 0) CX.pool += n; }
+const gainXP0cx = gainXP;
+gainXP = function (n) { if (isPvP() || CX.open) return gainXP0cx(n); };   // everything else is ignored
+function cxFlush() { if (CX.pool < 1) return; const n = Math.floor(CX.pool); CX.pool -= n; CX.open = true; try { gainXP(n); } finally { CX.open = false; } }
+// damage: XP = monster XP x share of its health you removed (x color tier reward)
+const hitEnemy0cx = hitEnemy;
+hitEnemy = function (e, base, o) {
+  if (!e || e.isTower || e.isCore || e.isPlayer || e.dead || !charOk()) return hitEnemy0cx(e, base, o);
+  const before = Math.max(0, e.hp || 0), r = hitEnemy0cx(e, base, o), after = e.dead ? 0 : Math.max(0, e.hp || 0), mx = e.maxHp || 1;
+  const got = Math.max(0, Math.min(before, mx) - after) / mx * (e.T.xp || 10) * (e.rw || 1); CX.dmg += got; charXP(got); return r;
+};
+// healing: healing a full health bar is worth about one orc (22 XP)
+const HEAL_XP = 22;
+function healCredit(frac) { if (frac > 0) { const x = frac * HEAL_XP * (1 + (G.wave || 0) / 15); CX.heal += x; charXP(x); } }
+function allyHpSnap() { const a = []; for (const b of SQ.bots) a.push([b, b.hp, b.maxHp]); for (const s of SO.values()) if (s.alive) a.push([s, s.hp, s.maxHp]); return a; }
+function allyHealed(snap) { let f = 0; for (const [o, h, mx] of snap) if (o.hp > h && mx) f += (o.hp - h) / mx; return f; }
+function nearPlayers(R) { let n = 0; for (const p of PL.values()) if (p.id !== G.myId && p.alive !== false && p.pos && Math.hypot(p.pos.x - ME.pos.x, p.pos.z - ME.pos.z) < R) n++; return n; }
+const healAllies0cx = healAllies;
+healAllies = function (frac, x, z, R) { const s = allyHpSnap(); const r = healAllies0cx(frac, x, z, R); if (charOk()) healCredit(allyHealed(s) + nearPlayers(R) * frac * .7); return r; };
+// self-heals and support from abilities and racials
+for (const nm of ['useAbility', 'useRacial']) {
+  const f0 = nm === 'useAbility' ? useAbility : useRacial;
+  const w = function () { const h0 = ME.hp, ok = charOk(); const r = f0.apply(this, arguments); if (ok && ME.hp > h0) healCredit((ME.hp - h0) / ME.maxHp * .6);
+    if (ok && nm === 'useRacial' && PROF.race === 'human') healCredit(nearPlayers(14) * .3 * .7); return r; };
+  if (nm === 'useAbility') useAbility = w; else useRacial = w;
+}
+const updateHUD7bt = updateHUD;
+updateHUD = function (dt) { const r = updateHUD7bt(dt); try { cxFlush(); } catch (e) { console.warn('cx', e); } return r; };
+window.__rg.CX = CX;
+window.__rg.spawnEnemyT = (...a) => spawnEnemy(...a); window.__rg.hitEnemyT = (...a) => hitEnemy(...a);
+
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
-  { v: '3.1', d: 'Dec 14, 2026', items: ['Every mech now transforms (R) into its own war vehicle: Vanguard becomes a Siege Tank (main cannon + machine gun), Striker a War Bike (twin guns + nitro ram), Dreadnought a long-range Mortar (shells up to 180m + cluster salvo), and Ravager a Tunnel Drill that burrows untouchable under the monsters and ERUPTS out of the ground', 'Mech meter is slower and fair: it counts how much of each monster\'s health you removed, so overkill from a one-shot build no longer fills it (about 40 monsters\' worth + 1 per wave; bosses count extra)'] },
-  { v: '3.0', d: 'Dec 14, 2026', items: ['MECHS REBUILT: bigger, detailed titan-style war machines with about 5x the firepower and 2-3x the armor, 150 seconds of power', 'New kits with giant-robot powers: Vanguard (Energon Axe, Axe Whirlwind, Matrix Overdrive invincibility + piercing beam), Striker (chain-lightning Stinger Lance, Sonic Boom, Space Bridge that sends monsters back to the rift), Dreadnought (charged Fusion Blast, Dark Energon black hole, Orbital Barrage), Ravager (Flame Sword, Fire Breath, Dino Leap, Primal Rampage)', 'R transforms your mech into vehicle mode to race and ram through monsters', 'Cockpit view: you now pilot from inside the mech so it never blocks your view (C swaps to outside view)', 'Stomps and slams crack the ground instead of drawing a ring', 'In any vehicle, jet or mech the ability bar swaps to that machine\'s weapons and controls (with cooldowns), and the long instruction line and the number-key strip are hidden', 'Jets and gunships now run out of fuel (about 60s, 45s if you hold boost; gunship 75s). When the tank is empty you bail out and float down on a parachute', 'New jet upgrade, Kamikaze Protocol: the empty jet crashes into monsters, then manual kamikaze with B aimed at your crosshair, then a napalm warhead'] },
+  { v: '3.2', d: 'Dec 14, 2026', items: ['COLOR TIERS: as the waves climb, tougher versions of the same monsters join the horde. Red, then Blue, then Black, then Gold, each with more health, harder hits and bigger rewards (gold, XP and crowns)', 'Pick your starting wave: once you have reached wave 10, 20, 30... a new game can start there, with extra gold to build your defense', 'Mechs are now true giants: much slower and heavier, with jump jets and a thruster charge (Shift) to close distance', 'Mechs are twice as hard to earn, run out of power twice as fast (75s) and hit about 15% softer', 'Transformations are now a full sequence: the mech crouches and folds, and the vehicle assembles piece by piece with sparks and clanks (and back again)', 'Renamed mech powers: Plasma Axe, Core Overdrive, Rift Gate, Singularity, Titan Leap; the fire mech is now the Scorcher', 'XP now comes from using your hero: your share of each monster\'s health you take down (no overkill, color tiers pay more), healing you give allies and yourself, and support like Rally Cry. Towers, troops, vehicles, mechs and team kill shares no longer level you. Applies to player level and class/race mastery', 'Bosses no longer drop shop gear: weapons, armor and trinkets are bought with crowns only. Monsters still drop one-use pickups (rocket launcher, airstrike, med kits, gold, crown caches)'] },
+  { v: '3.1', d: 'Dec 14, 2026', items: ['Every mech now transforms (R) into its own war vehicle: Vanguard becomes a Siege Tank (main cannon + machine gun), Striker a War Bike (twin guns + nitro ram), Dreadnought a long-range Mortar (shells up to 180m + cluster salvo), and Scorcher a Tunnel Drill that burrows untouchable under the monsters and ERUPTS out of the ground', 'Mech meter is slower and fair: it counts how much of each monster\'s health you removed, so overkill from a one-shot build no longer fills it (about 40 monsters\' worth + 1 per wave; bosses count extra)'] },
+  { v: '3.0', d: 'Dec 14, 2026', items: ['MECHS REBUILT: bigger, detailed titan-style war machines with about 5x the firepower and 2-3x the armor, 150 seconds of power', 'New kits with giant-robot powers: Vanguard (Plasma Axe, Axe Whirlwind, Core Overdrive invincibility + piercing beam), Striker (chain-lightning Stinger Lance, Sonic Boom, Rift Gate that sends monsters back to the rift), Dreadnought (charged Fusion Blast, Singularity black hole, Orbital Barrage), Scorcher (Flame Sword, Fire Breath, Titan Leap, Primal Rampage)', 'R transforms your mech into vehicle mode to race and ram through monsters', 'Cockpit view: you now pilot from inside the mech so it never blocks your view (C swaps to outside view)', 'Stomps and slams crack the ground instead of drawing a ring', 'In any vehicle, jet or mech the ability bar swaps to that machine\'s weapons and controls (with cooldowns), and the long instruction line and the number-key strip are hidden', 'Jets and gunships now run out of fuel (about 60s, 45s if you hold boost; gunship 75s). When the tank is empty you bail out and float down on a parachute', 'New jet upgrade, Kamikaze Protocol: the empty jet crashes into monsters, then manual kamikaze with B aimed at your crosshair, then a napalm warhead'] },
   { v: '2.9', d: 'Dec 14, 2026', items: ['Fix: the mech menu now stays open as long as you hold V. Move the mouse to highlight a mech, then click or let go of V to call it (or press 1-4). Let go without picking to cancel'] },
   { v: '2.8', d: 'Dec 14, 2026', items: ['The mech meter now fills from damage you deal on foot instead of kills (more needed in later waves)', 'The mech meter and the in-mech panel moved to the left side of the screen'] },
   { v: '2.7', d: 'Dec 14, 2026', items: ['Performance: the game is capped at 60 frames a second by default (Settings → Frame limit: 30 for coolest and quietest, or Unlimited), menus and the pause screen draw far less, shadows and glow are much cheaper, and a bug that redrew every ally health bar twice a frame is fixed. Your computer should run cooler and smoother'] },
