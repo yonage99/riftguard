@@ -3646,6 +3646,7 @@ function aimRay(spread = 0) {
   return { o: _o.clone(), d: _d.clone() };
 }
 function muzzlePos() { return ME.vm.muzzle.getWorldPosition(_m).clone(); }
+function manaReload() { if (ME.mrl > 0 || ME.res >= ME.resMax || !ME.alive) return; ME.mrl = 1.1 / Math.max(.5, stats().rate) / (stats().regen || 1) ** .5; Snd.play('reload'); flashCenterSmall('🔮 Channeling mana…'); }
 function startReload() { const Cc = CLASSES[PROF.cls]; if (!Cc.mag || ME.reload > 0 || ME.mag >= Cc.mag || ME.over > 0) return; ME.reload = Cc.reload / stats().rate; Snd.play('reload'); }
 function hitscanShot(base, spread, range, col, w, opts = {}) {
   const { o, d } = aimRay(spread); const r = rayHit(o, d, range); const mz = muzzlePos();
@@ -3666,7 +3667,10 @@ function updateWeapon(dt) {
   ME.block = cls === 'barbarian' && W.type !== 'kit' && mouse.r && ME.swing <= 0;
   if (ME.reload > 0) { ME.reload -= dt; if (ME.reload <= 0) { ME.mag = Cc.mag; } }
   if (keys.KeyR && Cc.res === 'ammo') startReload();
-  if (cls === 'mage') { ME.lastCast += dt; if (ME.lastCast > .5) ME.res = Math.min(ME.resMax, ME.res + 20 * s.regen * dt); }
+  // mana works like a clip: R (or running dry) channels a quick full refill instead of slowly trickling back
+  if (Cc.res === 'mana' || cls === 'mage') { ME.lastCast += dt; if (keys.KeyR) manaReload();
+    if (ME.mrl > 0) { ME.mrl -= dt; if (ME.mrl <= 0) { ME.res = ME.resMax; Snd.play('reload'); burst(V3(ME.pos.x, ME.pos.y + 1.2, ME.pos.z), 18, '#8fb8ff', 3, .5, .4, { up: 1.5 }); } }
+    else if (ME.res < 25 && ME.lastCast > .25) manaReload(); }
   if (ME.toolOut && !ME.buildMode && mouse.l && ME.harvest <= 0 && ME.alive) { ME.harvest = .45; ME.harvestHit = false; Snd.play('swing'); }
   if (ME.buildMode || ME.harvest > 0 || ME.toolOut) return;
   if (W.type === 'kit') { fireKit(dt, W, s); return; }
@@ -9857,7 +9861,7 @@ function onLootGone(m) {
   if (m.k === 'med') { ME.hp = Math.min(ME.maxHp, ME.hp + ME.maxHp * .6); flashCenterSmall('💊 Med Kit — healed!'); }
   else if (m.k === 'gold') flashCenterSmall(`💰 +${m.v} gold for the team`);
   else if (m.k === 'crowns') { earnCrowns(m.v, 'crown cache'); flashCenterSmall(`👑 +${m.v} crowns`); }
-  else { ME.pick = { k: m.k, n: K.uses }; flashCenterSmall(`${K.i} ${K.n} — ${K.d}`); }
+  else { packAdd(m.k, K.uses); flashCenterSmall(`${K.i} ${K.n} — ${K.d} · arrow keys pick slot`); }
   pickHud();
 }
 function hostDropLoot(k, x, z, v) { const m = { t: 'ldrop', id: lootId++, k, x: r2(x), z: r2(z), v: v || 0 }; if (G.online) Net.bcast(m); onLootDrop(m); }
@@ -9886,29 +9890,41 @@ onKill = function (m) {
 function lootTick(dt) {
   for (const L of LOOT.values()) { L.g.userData.box.rotation.y += dt * 2; L.g.userData.box.position.y = 1 + Math.sin(G.time * 3 + L.id) * .2;
     if (G.isHost) { L.t -= dt; if (L.t <= 0) { const m = { t: 'lgone', id: L.id, by: null, k: L.k }; if (G.online) Net.bcast(m); onLootGone(m); continue; } }
-    if (ME.alive && !ME.inVeh && Math.hypot(L.x - ME.pos.x, L.z - ME.pos.z) < 2 && !L.asked) { L.asked = G.time; if (G.isHost) hostLootPick(L.id, G.myId); else Net.send({ t: 'lpick', id: L.id }); }
+    if (ME.alive && !ME.inVeh && Math.hypot(L.x - ME.pos.x, L.z - ME.pos.z) < 2 && !L.asked && packRoom(L.k)) { L.asked = G.time; if (G.isHost) hostLootPick(L.id, G.myId); else Net.send({ t: 'lpick', id: L.id }); }
     if (L.asked && G.time - L.asked > 2) L.asked = 0; }
 }
+// four pickup slots: crates stack into a matching slot or fill an empty one; arrow keys choose the active slot (↑1 →2 ↓3 ←4), C uses it
+function packs() { if (!Array.isArray(ME.packs)) { ME.packs = [null, null, null, null]; ME.pSel = 0; } return ME.packs; }
+function packRoom(k) { if (!LOOT_KINDS[k].uses) return true; const P = packs(); return P.some(x => !x || x.k === k); }
+function packAdd(k, n) { const P = packs(); let i = P.findIndex(x => x && x.k === k); if (i >= 0) { P[i].n += n; } else { i = P.findIndex(x => !x); if (i < 0) return; P[i] = { k, n }; if (!P[ME.pSel]) ME.pSel = i; } }
 function pickHud() {
-  let el = $('pickHud'); if (!el) { el = document.createElement('div'); el.id = 'pickHud'; el.style.cssText = 'position:fixed;right:18px;bottom:150px;z-index:5;font:700 14px system-ui,sans-serif;color:#fff;background:rgba(14,16,24,.8);border:2px solid #ffd36b;border-radius:10px;padding:6px 10px;pointer-events:none;text-shadow:0 1px 2px #000'; document.body.appendChild(el); }
-  const p = ME.pick; el.style.display = p && G.state === 'play' ? '' : 'none'; if (p) el.innerHTML = `<kbd style="background:#ffd36b;color:#000;border-radius:4px;padding:0 5px">C</kbd> ${LOOT_KINDS[p.k].i} ${LOOT_KINDS[p.k].n}${p.n > 1 ? ' ×' + p.n : ''}`;
+  let el = $('pickHud'); if (!el) { el = document.createElement('div'); el.id = 'pickHud'; el.style.cssText = 'position:fixed;right:18px;bottom:150px;z-index:5;display:flex;gap:6px;pointer-events:none;font:700 13px system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px #000'; document.body.appendChild(el); }
+  const P = packs(), any = P.some(Boolean); el.style.display = any && G.state === 'play' ? 'flex' : 'none'; if (!any) return;
+  const arr = ['↑', '→', '↓', '←'];
+  el.innerHTML = P.map((x, i) => `<div style="width:62px;text-align:center;background:rgba(14,16,24,.8);border:2px solid ${i === ME.pSel ? '#ffd36b' : 'rgba(255,255,255,.2)'};border-radius:10px;padding:4px 2px;${i === ME.pSel ? 'box-shadow:0 0 10px rgba(255,211,107,.6)' : 'opacity:.8'}"><div style="font-size:10px;opacity:.7">${arr[i]}</div><div style="font-size:22px">${x ? LOOT_KINDS[x.k].i : '·'}</div><div style="font-size:11px">${x ? (x.n > 1 ? '×' + x.n : '') : ''}${i === ME.pSel && x ? ' <span style="background:#ffd36b;color:#000;border-radius:3px;padding:0 3px">C</span>' : ''}</div></div>`).join('');
 }
 function usePick() {
-  const p = ME.pick; if (!p || !ME.alive || ME.inVeh) return; const { o, d } = aimRay(0);
+  const P = packs(), p = P[ME.pSel]; if (!p) { if (P.some(Boolean)) flashCenterSmall('Empty slot — pick one with the arrow keys'); return; } if (!ME.alive || ME.inVeh) return; const { o, d } = aimRay(0);
   if (p.k === 'rocket') { const st = muzzlePos(), vel = d.clone().multiplyScalar(75);
     spawnProj({ kind: 'rocket', pos: st, vel, life: 4, rad: .45, onHit: (e, hp) => explodeAt(hp, 6.5, 260, { stun: .5 }) }); sendFx({ k: 'pp', kind: 'rocket', p: pv(st), v: pv(vel), g: 0 }); Snd.play('rocket'); shake(.15); }
   else if (p.k === 'strike') { const r = rayHit(o, d, 400), tp = o.clone().addScaledVector(d, r.e ? r.e.t : r.w); const fx = -Math.sin(ME.yaw), fz = -Math.cos(ME.yaw);
     flashCenterSmall('📱 Airstrike inbound!'); Snd.play('horn'); burst(V3(tp.x, tp.y + .5, tp.z), 30, '#ff3a3a', 4, 1, .6, { up: 3 });
     for (let i = 0; i < 9; i++) setTimeout(() => { const q = V3(tp.x + fx * (i - 4) * 4, 0, tp.z + fz * (i - 4) * 4); q.y = heightAt(q.x, q.z); explodeAt(q, 7.5, 300, { stun: .6, burn: 12 }); shake(.25); }, 1500 + i * 140); }
-  p.n--; if (p.n <= 0) ME.pick = null; pickHud();
+  p.n--; if (p.n <= 0) { P[ME.pSel] = null; const nx = P.findIndex(Boolean); if (nx >= 0) ME.pSel = nx; } pickHud();
 }
+// arrow keys pick a slot while you carry pickups (they don't turn the camera on that press)
+addEventListener('keydown', e => {
+  const slot = { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3 }[e.code]; if (slot == null || G.state !== 'play' || chatOpen || ME.cmd) return;
+  const ae = document.activeElement; if (ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) return; if (!packs().some(Boolean)) return;
+  e.stopImmediatePropagation(); e.preventDefault(); if (e.repeat) return; ME.pSel = slot; const x = packs()[slot]; Snd.play('ui'); pickHud(); flashCenterSmall(x ? `${LOOT_KINDS[x.k].i} ${LOOT_KINDS[x.k].n} ready — press C` : 'Empty slot');
+}, true);
 addEventListener('keydown', e => { if (e.code !== 'KeyC' || e.repeat || G.state !== 'play' || chatOpen || ME.inVeh || ME.cmd) return; const ae = document.activeElement; if (ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) return; usePick(); });
 const hostRecv0bt = hostRecv;
 hostRecv = function (pid, m) { if (m && m.t === 'lpick') return hostLootPick(m.id, pid); return hostRecv0bt(pid, m); };
 const clientRecv0bt = clientRecv;
 clientRecv = function (m) { if (m) { if (m.t === 'ldrop') return onLootDrop(m); if (m.t === 'lgone') return onLootGone(m); if (m.t === 'rf') return onReinforce(m); } return clientRecv0bt(m); };
 const resetGame0bt = resetGame;
-resetGame = function () { for (const L of LOOT.values()) scene.remove(L.g); LOOT.clear(); RF.clear(); ME.pick = null; pickHud(); return resetGame0bt.apply(this, arguments); };
+resetGame = function () { for (const L of LOOT.values()) scene.remove(L.g); LOOT.clear(); RF.clear(); ME.packs = null; pickHud(); return resetGame0bt.apply(this, arguments); };
 
 // ================= ally health bars =================
 const AB = { layer: null, els: new Map() };
@@ -10048,6 +10064,44 @@ window.__rg.LOOT = LOOT; window.__rg.hostDropLoot = hostDropLoot; window.__rg.us
 // ================= manning a tower: the walls protect you (-75% damage taken) =================
 const hurtMe0bt = hurtMe;
 hurtMe = function (amt, src, fall, by) { if (ME.manned >= 0 && !fall && amt > 0) amt *= .25; return hurtMe0bt(amt, src, fall, by); };
+
+// ================= version number + "what's new" on the home screen =================
+// Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
+const CHANGELOG = [
+  { v: '2.1', d: 'Dec 13, 2026', items: [
+    'Pickup slots: carry up to 4 crate items (rocket launchers, airstrikes…). Arrow keys choose the active slot (↑ → ↓ ←), C uses it',
+    'Mana reloads like a clip: press R (or run dry) for a quick full refill',
+    'Version number and this update list on the home screen'] },
+  { v: '2.0', d: 'Dec 13, 2026', items: [
+    'Way more gold: 2.5× kill gold, big end-of-wave bonus, huge boss-wave bounty, 900 starting gold',
+    'Towers: much more health, faster attacks, +40% range (they out-range monsters shooting them)',
+    'Reinforce towers (key 5 in the tower menu) for +60% health per level',
+    'Setting: Unbreakable towers (co-op)',
+    'Command view: build and upgrade towers by clicking pads; strike cooldowns 60% shorter',
+    'Manning a tower: take 75% less damage',
+    'Monsters keep base stats; waves ramp with more and tougher monsters, with lighter breather waves',
+    'Bosses drop gear, crowns, XP and loot crates; monsters can drop rocket launchers, airstrike phones, med kits, gold and crowns',
+    'Health bars over knights, squadmates and other allies',
+    'Class & Race Chamber in the castle: switch freely; every class and race levels on its own with ability upgrades (Quickened, Empowered, Echo) and racial upgrades'] },
+  { v: '1.9', d: 'Dec 11, 2026', items: [
+    'Helicopter Bomb Rack: Q drops bombs', 'Phantom jet Bomb Bay: carpet bombing and napalm on Q',
+    'Upgrade tracks for every vehicle (Weapon Tuning, Rocket Pods)', 'Hold H for the vehicle wheel, click to pick',
+    'Numbered towers ("defend tower 3"); squad allies drive their own buggies and ride in yours; faster Thunder Rifle reload'] },
+];
+const GAME_VERSION = CHANGELOG[0].v;
+function versionBox() {
+  if ($('verBox')) return; const sub = document.querySelector('#panel .sub'); if (!sub) return;
+  const seen = localStorage.getItem('rg_seen_ver'), fresh = seen !== GAME_VERSION;
+  const d = document.createElement('div'); d.id = 'verBox';
+  d.style.cssText = 'margin:6px auto 10px;text-align:center;font:600 12.5px system-ui,sans-serif;color:#cdb98e';
+  d.innerHTML = `<button id="verBtn" class="btn sm" style="font-size:12px;padding:3px 10px">v${GAME_VERSION}${fresh ? ' <span style="background:#e0452a;color:#fff;border-radius:6px;padding:0 5px;margin-left:4px">NEW</span>' : ''} · What's new ▾</button>
+    <div id="verList" style="display:none;text-align:left;max-height:260px;overflow:auto;margin-top:8px;background:rgba(10,8,14,.6);border:1px solid rgba(255,211,107,.3);border-radius:10px;padding:8px 12px">
+    ${CHANGELOG.map(c => `<div style="margin:4px 0 8px"><b style="color:#ffd36b">v${c.v}</b> <small style="opacity:.6">${c.d}</small><ul style="margin:4px 0 0 18px;padding:0">${c.items.map(i => `<li style="margin:2px 0">${i}</li>`).join('')}</ul></div>`).join('')}</div>`;
+  sub.insertAdjacentElement('afterend', d);
+  $('verBtn').onclick = () => { const L = $('verList'), open = L.style.display === 'none'; L.style.display = open ? '' : 'none'; if (open) { localStorage.setItem('rg_seen_ver', GAME_VERSION); const n = $('verBtn').querySelector('span'); if (n) n.remove(); } Snd.play && Snd.play('ui'); };
+}
+versionBox(); setTimeout(versionBox, 500);
+window.__rg.GAME_VERSION = GAME_VERSION;
 
 </script>
 </body>
