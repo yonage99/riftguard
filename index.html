@@ -5355,6 +5355,8 @@ function enemyAllyTarget(e) {
   if (!T.flying) { let bs = null, bd = T.ranged ? Math.min(T.ranged, 12) : 3.6 + T.r; for (const s of SO.values()) { if (!s.alive || s.remote || s.u === 'medic' || (s.target && s.target !== e && !s.target.dead) || (s.tower && s.tower.type === 'barracks' && s.target !== e)) continue; const d = Math.hypot(s.pos.x - e.pos.x, s.pos.z - e.pos.z); if (d < bd) { bd = d; bs = s; } } if (bs) { if (!T.ranged) e.blockedBy = bs; return { kind: 'soldier', ref: bs, pos: bs.pos }; } }
   // towers: bruisers, bosses and shooters go after towers near the road
   if (G.core || !towerSieger(T)) return null;
+  // only about a quarter of eligible monsters (and every boss) break off to siege towers; the rest press on toward the castle
+  if (e.siege == null) e.siege = !!(T.boss || Math.random() < .25); if (!e.siege) return null;
   let bt = null, bd = T.ranged ? T.ranged * .85 : 7; for (const t of TW.values()) { const d = Math.hypot(t.s.x - e.pos.x, t.s.z - e.pos.z) - 1.2; if (d < bd) { bd = d; bt = t; } }
   return bt ? { kind: 'tower', ref: bt, pos: V3(bt.s.x, bt.s.y + 1, bt.s.z) } : null;
 }
@@ -5385,14 +5387,14 @@ function setRuin(spot, rec) {
 }
 // Rebuilding a ruin costs ~70% of everything the tower was worth (levels, specialization, skills).
 // Materials pay first (stone 5g, wood 4g, iron 15g each, up to a share of the price); gold covers the rest. Builders take 10s.
-const RESTORE_RATE = .7, RESTORE_TIME = 10, RESTORE_MAT = { stone: [5, .4], wood: [4, .3], iron: [15, .3] };
+const RESTORE_RATE = .7, RESTORE_TIME = 60, RESTORE_MAT = { stone: [5, .4], wood: [4, .3], iron: [15, .3] };
 function restorePrice(rec) { return Math.round(towerSpent({ type: rec.type, lvl: rec.lvl, spec: rec.spec, sk: rec.sk || [0, 0] }) * RESTORE_RATE / 5) * 5; }
 function restoreCost(rec, mats = (PROF.mats || {})) {
   const price = restorePrice(rec), use = {}, cap = {}; let cov = 0;
   for (const k in RESTORE_MAT) { const [v, share] = RESTORE_MAT[k]; cap[k] = Math.floor(price * share / v); use[k] = Math.min(cap[k], Math.max(0, mats[k] || 0)); cov += use[k] * v; }
   return { price, use, cap, cov, gold: Math.max(0, price - cov), time: RESTORE_TIME };
 }
-function repairCost(t) { const miss = 1 - towerHpRatio(t); return miss < .02 ? 0 : Math.max(5, Math.round(towerSpent(t) * .25 * miss / 5) * 5); }
+function repairCost(t) { const miss = 1 - towerHpRatio(t); return miss < .02 ? 0 : Math.max(5, Math.round(towerSpent(t) * .6 * miss / 5) * 5); }
 function requestRestore(spot) {
   const rec = RUINS.get(spot); if (!rec || rec.work > 0) return; ensureMats(); const c = restoreCost(rec);
   if (myGold() < c.gold) { flashCenterSmall(`Rebuilding needs ${c.gold} gold (your materials cover ${c.cov} of the ${c.price} price)`); Snd.play('deny'); return; }
@@ -6423,7 +6425,8 @@ makeWave = function (n) {
   const open = []; for (let l = 1; l < LANES.length; l++) if (n >= LANES[l].opens) open.push(l);
   if (!open.length) return q;
   // send a share of ordinary ground troops down the new lanes
-  for (const s of q) if (!ETYPES[s.type].boss && !ETYPES[s.type].flying && Math.random() < .14 * open.length) s.lane = open[Math.floor(Math.random() * open.length)];
+  // split the regular troops evenly across every open rift (round-robin per monster type), bosses stay on the main road
+  { const lanes = [0, ...open], cnt = {}; for (const s of q) { if (ETYPES[s.type].boss || s.lane) continue; const c = cnt[s.type] = (cnt[s.type] || 0) + 1, l = lanes[(c - 1 + n) % lanes.length]; if (l) s.lane = l; } }
   const end = q.length ? q[q.length - 1].t : 0;
   for (const l of open) {
     const k = n - LANES[l].opens; // waves since this rift opened
@@ -9809,7 +9812,7 @@ window.__rg.openMarket = openMarket;
 
 // ================= towers: faster attacks, reinforcement, unbreakable option =================
 const tStat0bt = tStat;
-tStat = function (t) { const s = tStat0bt(t); if (s && !s._fast) { s._fast = 1; if (s.rate) s.rate *= .7; if (s.range && t.type !== 'barracks') s.range = Math.round(Math.max(s.range * 1.4, 24)); } return s; };
+tStat = function (t) { const s = tStat0bt(t); if (s && !s._fast) { s._fast = 1; if (s.rate) s.rate *= .7; if (s.range && t.type !== 'barracks') s.range = Math.round(Math.max(s.range * 1.4, 24)); else if (s.range && t.type === 'barracks') s.range += 14; /* knights chase about one tower-spacing further */ } return s; };
 const RF_COST = [400, 800, 1400], RF_MAX = 3;
 const applyTower0bt = applyTower;
 applyTower = function (spot, type, lvl, spec, sk) { if (!type) RF.delete(spot); return applyTower0bt(spot, type, lvl, spec, sk); };
@@ -10088,9 +10091,39 @@ cmdKey = function (code) {
   return cmdKey1bt(code);
 };
 
+// ================= ruined towers: 60 seconds before anything can be built there again =================
+const RUIN_T = new Map();
+const ruinTower0bt = ruinTower;
+ruinTower = function (t) { const spot = t.spot; const r = ruinTower0bt(t); RUIN_T.set(spot, G.time); return r; };
+const hostTower1bt = hostTower;
+hostTower = function (spot, act, type, pid) {
+  if (act === 'build' && RUINS.has(spot) && RUIN_T.has(spot)) { const left = 60 - (G.time - RUIN_T.get(spot)); if (left > 0) return deny(pid, `Rubble still smoking — you can rebuild here in ${Math.ceil(left)}s (or restore it)`); }
+  return hostTower1bt(spot, act, type, pid);
+};
+const resetGame1bt = resetGame;
+resetGame = function () { RUIN_T.clear(); return resetGame1bt.apply(this, arguments); };
+
+// ================= even rifts: every open rift sends about the same number of monsters =================
+const RIFT_NATIVE = new Set(['murkling', 'crab', 'siren', 'behemoth', 'imp', 'salamander', 'pyre', 'cinder']);
+const makeWave1bt = makeWave;
+makeWave = function (n) {
+  const q = makeWave1bt(n); if (!(G.mode === 'coop' && !G.core && !isHub()) || typeof LANES === 'undefined') return q;
+  const lanes = [0]; for (let l = 1; l < LANES.length; l++) if (n >= LANES[l].opens) lanes.push(l); if (lanes.length < 2) return q;
+  const cnt = new Map(lanes.map(l => [l, 0])); for (const s of q) if (RIFT_NATIVE.has(s.type) || ETYPES[s.type].boss) cnt.set(s.lane || 0, (cnt.get(s.lane || 0) || 0) + 1);
+  for (const s of q) { if (RIFT_NATIVE.has(s.type) || ETYPES[s.type].boss) continue; let best = 0, bv = 1e9; for (const l of lanes) if (cnt.get(l) < bv) { bv = cnt.get(l); best = l; } s.lane = best || undefined; cnt.set(best, bv + 1); }
+  return q;
+};
+window.__rg.makeWave = makeWave;
+
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
+  { v: '2.3', d: 'Dec 13, 2026', items: [
+    'Monsters split evenly across every open rift instead of mostly using the original one',
+    'Only about a quarter of monsters (plus every boss) stop to attack towers; the rest push on to the castle',
+    'Broken towers take 60 seconds to restore, and you must wait 60 seconds before building fresh on the rubble',
+    'Barracks knights run out about one tower-spacing further (+14 m) to catch monsters',
+    'Repairs cost more (60% of the tower\'s value for a full repair, was 25%)'] },
   { v: '2.2', d: 'Dec 13, 2026', items: [
     'Command Center: scroll through any number of strikes (mouse wheel over the list, ↑/↓ or Tab)',
     'Ninja: E is now Assassinate, so it no longer shares a name with the Shift Shadow Step dash'] },
