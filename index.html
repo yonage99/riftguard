@@ -10135,7 +10135,7 @@ damageEnemy = function (e, amt, by, opts) { if (e && e.charm > 0 && (by === 'tw'
 const updateHUD2bt = updateHUD;
 updateHUD = function (dt) { const r = updateHUD2bt(dt); const el = document.getElementById('clickAim'); if (el && el.style.display !== 'none' && (locked || uiBlocking() || !$('pause').classList.contains('hidden') || G.state !== 'play')) el.style.display = 'none'; return r; };
 // ================= MECHS: earned with on-foot damage, called down from orbit =================
-const mechNeed = () => 5000 + 200 * (G.wave || 0);   // on-foot damage needed to charge the mech meter
+const mechNeed = () => 40 + (G.wave || 0);   // 'monster-worths' of on-foot damage: overkill never counts, a boss counts as 8
 const MECH_POWER = 150;     // seconds of power after landing
 // Titan-sized war machines. Looks: heavy industrial titans. Powers: inspired by the giant robots of Transformers.
 const MECHS = {
@@ -10234,7 +10234,7 @@ function crackTick(dt) { for (let i = CRACKS.length - 1; i >= 0; i--) { const c 
 function mechCanEarn() { return ME.alive && !ME.inVeh && ME.manned < 0 && !ME.cmd; }
 function mechModeOk() { return G.state === 'play' && !isHub() && !isVMode(); }
 function mechMeterTick() {
-  const D0 = ME.dmgDealt || 0; if (D0 < MECHST.lastD) MECHST.lastD = D0;
+  const D0 = ME.mechCredit || 0; if (D0 < MECHST.lastD) MECHST.lastD = D0;
   const dk = D0 - MECHST.lastD; MECHST.lastD = D0; const need = mechNeed();
   if (dk > 0 && mechCanEarn() && !(ME.veh && isMech(ME.veh.type)) && !MECHST.ready) {
     MECHST.k = Math.min(need, MECHST.k + dk);
@@ -10340,7 +10340,7 @@ function updateMech(v, dt) {
   if (v.drop) return;
   const ramp = v.rampage > G.time, S = D.scale * (ramp ? 1.6 : 1); m.body.scale.setScalar(lerp(m.body.scale.x, S, Math.min(1, dt * 4)));
   // R: transform into vehicle mode and back
-  if (keys.KeyR && !v.rDown && v.cds.r <= 0 && !ramp) { v.veh = !v.veh; v.cds.r = .8; Snd.play(v.veh ? 'dash' : 'clang'); burst(V3(v.pos.x, v.pos.y + 3, v.pos.z), 30, COLS.cyan, 5, .4, .5); flashCenterSmall(v.veh ? `🚛 ${D.w.r} — ram everything, R to stand up` : '🤖 Robot mode'); }
+  if (keys.KeyR && !v.rDown && v.cds.r <= 0 && !ramp) { v.veh = !v.veh; v.cds.r = .8; Snd.play(v.veh ? 'dash' : 'clang'); burst(V3(v.pos.x, v.pos.y + 3, v.pos.z), 30, COLS.cyan, 5, .4, .5); flashCenterSmall(v.veh ? `${ALT[v.mech].i} ${ALT[v.mech].n} — ${ALT[v.mech].tip}` : '🤖 Robot mode'); }
   v.rDown = !!keys.KeyR; v.fold = lerp(v.fold || 0, v.veh ? 1 : 0, Math.min(1, dt * 7));
   const cy = ME.yaw + Math.PI, fx = Math.sin(cy), fz = Math.cos(cy), rx = -Math.cos(cy), rz = Math.sin(cy);
   const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
@@ -10349,7 +10349,7 @@ function updateMech(v, dt) {
   else { mx = fx * f + rx * s; mz = fz * f + rz * s; const ml = Math.hypot(mx, mz); if (ml > 0) { mx /= ml; mz /= ml; } }
   const dash = v.dashT > 0; v.dashT = (v.dashT || 0) - dt;
   if ((keys.ShiftLeft || keys.ShiftRight) && v.cds.dash <= 0 && !dash) { v.cds.dash = 2.5; v.dashT = .35; v.dashDir = (mx || mz) ? [mx, mz] : [fx, fz]; Snd.play('dash'); shake(.15); }
-  const sp = D.spd * (v.veh ? 2.6 : 1) * (ramp ? 1.4 : 1) * (v.spin > G.time ? .8 : 1);
+  const sp = D.spd * (v.veh ? ALT[v.mech].spd * (v.nitro > G.time ? 1.6 : 1) : 1) * (ramp ? 1.4 : 1) * (v.spin > G.time ? .8 : 1);
   const tvx = dash ? v.dashDir[0] * sp * 3 : mx * sp, tvz = dash ? v.dashDir[1] * sp * 3 : mz * sp;
   const k = Math.min(1, dt * (dash ? 12 : v.veh ? 3 : 6)); v.mvx = lerp(v.mvx, tvx, k); v.mvz = lerp(v.mvz, tvz, k);
   v.pos.x += v.mvx * dt; v.pos.z += v.mvz * dt; collide(v.pos, 1.6 * S, 5 * S); mapClamp(v.pos, 4);
@@ -10363,7 +10363,7 @@ function updateMech(v, dt) {
   // walk cycle (folded flat in vehicle mode)
   const fo = v.fold; v.step += spd * dt * .4 / S; const sw = Math.sin(v.step) * Math.min(1, spd / 6) * .55 * (1 - fo);
   m.legs[0].rotation.x = sw - fo * 1.4; m.legs[1].rotation.x = -sw - fo * 1.4; m.legs[0].knee.rotation.x = Math.max(0, -sw) * 1.2 + fo * 2.6; m.legs[1].knee.rotation.x = Math.max(0, sw) * 1.2 + fo * 2.6;
-  m.hips.position.y = 4 - fo * 2.9; m.turret.rotation.x = fo * 1.25; m.wheels.visible = fo > .6; if (m.wheels.visible) m.wheels.children.forEach(w => w.rotation.x += spd * dt / .65);
+  m.hips.position.y = 4 - fo * 2.9; m.turret.rotation.x = fo * 1.25; m.wheels.visible = false; altTick(v, m, dt, spd, cy);
   m.body.position.y = Math.abs(Math.cos(v.step)) * .2 * Math.min(1, spd / 6) * (1 - fo);
   // footsteps: crush small monsters; in Primal Rampage every step is a quake
   if (!v.veh && spd > 3 && Math.floor(v.step / Math.PI) !== v.lastStep) { v.lastStep = Math.floor(v.step / Math.PI); const side = v.lastStep % 2 ? 1 : -1;
@@ -10373,7 +10373,7 @@ function updateMech(v, dt) {
     if (ramp) { groundCrack(fp, 9, true); for (const e of mechTargets(fp, 10, 30)) hitEnemy(e, 700 * mechDmgMul(v), { abil: true, eff: { stun: .8, kb: mechKb(v, e, 2) } }); } }
   // vehicle mode: ram
   if (v.veh && spd > 8) for (const e of mechTargets(V3(v.pos.x + fx * 3, v.pos.y, v.pos.z + fz * 3), 3.5 * S, 12)) { const kk = e.isPlayer ? 'p' + e.id : e.id; if ((v.ramCd.get(kk) || 0) > G.time) continue; v.ramCd.set(kk, G.time + .6);
-    hitEnemy(e, 300 + spd * 25, { abil: true, eff: { stun: 1, kb: mechKb(v, e, 5) } }); Snd.play('clang', e.pos, .6); shake(.12); }
+    hitEnemy(e, (300 + spd * 25) * (v.nitro > G.time ? 2 : 1) * (v.mech === 'prime' ? 1.5 : 1), { abil: true, eff: { stun: 1, kb: mechKb(v, e, 5) } }); Snd.play('clang', e.pos, .6); shake(.12); }
   // aim: torso and arms follow the camera
   const spinning = v.spin > G.time; m.turret.rotation.y = spinning ? (m.turret.rotation.y + dt * 14) : angDiff(0, cy - v.yaw);
   const ax = clamp(-ME.pitch, -.7, .9) * (1 - fo); m.arms[0].rotation.x = ax - (v.atk > 0 && (v.mech === 'prime') ? Math.sin(v.atk / .35 * Math.PI) * 1.6 : 0); m.arms[1].rotation.x = ax - (v.atk > 0 && v.mech === 'mender' ? Math.sin(v.atk / .35 * Math.PI) * 1.8 : 0);
@@ -10381,7 +10381,7 @@ function updateMech(v, dt) {
   if (v.fx) { v.fx.visible = v.overdrive > G.time || v.rampage > G.time; if (v.fx.visible) v.fx.rotation.y += dt * 2; }
   if (v.third) { m.g.visible = true; vehicleCamera(v, (v.veh ? 16 : 15) * S / 1.6 + 4, (v.veh ? 5 : 8.5) * S / 1.6); mechCockpit(false); }
   else { // inside the cockpit: the mech hides itself so nothing blocks your view
-    m.g.visible = false; const ch = (5.9 - fo * 2.7) * S, fw = 1.2 * S; camera.position.set(v.pos.x + Math.sin(cy) * fw, v.pos.y + ch + m.body.position.y, v.pos.z + Math.cos(cy) * fw);
+    m.g.visible = false; const ch = lerp(5.9 * S, ALT[v.mech].cam * D.scale, fo), fw = 1.2 * S; camera.position.set(v.pos.x + Math.sin(cy) * fw, v.pos.y + ch + m.body.position.y, v.pos.z + Math.cos(cy) * fw);
     camera.rotation.set(ME.pitch, ME.yaw, 0); camera.fov = lerp(camera.fov, SET.fov + 8, .1); camera.updateProjectionMatrix(); mechCockpit(true, D); }
   mechWeapons(v, D, m, dt);
   ME.vel.set(v.mvx, v.vy, v.mvz); ME.pos.copy(v.pos);
@@ -10391,7 +10391,7 @@ function mechAura(v, col) { if (!v.fx) { v.fx = new THREE.Group(); const mt = ne
 function mechWeapons(v, D, m, dt) {
   const id = v.mech, C = D.cd, mul = mechDmgMul(v), p = mechAim(v), veh = v.veh;
   // ---- left mouse ----
-  if (mouse.l && v.fireCd <= 0) {
+  if (mouse.l && v.fireCd <= 0 && !veh) {
     if (id === 'prime') {
       if (v.overdrive > G.time) { v.fireCd = .08; const a = mechMuz(m, 1), end = a.clone().add(p.clone().sub(a).normalize().multiplyScalar(140)); fxTracer(a, end, '#9fe6ff', .35, .08); if (Math.random() < .4) sendFx({ k: 'tr', a: pv(a), b: pv(end), c: '#7fd8ff' }); for (const e of mechBeamHits(a, end, 2.2, 14)) hitEnemy(e, 260 * mul, { abil: true, quiet: true, eff: { magic: true } }); }
       else { v.fireCd = .1; mechShot(mechMuz(m, 1), p, 210, 190, '#7fd8ff', 'bolt', 2.5); Snd.play('plasma'); flashLight(mechMuz(m, 1), '#7fd8ff', 25, .05); }
@@ -10401,7 +10401,7 @@ function mechWeapons(v, D, m, dt) {
     else if (!veh) { v.fireCd = .42; v.atk = .35; const r = v.rampage > G.time ? 16 : 11; for (const e of mechCone(v, r, -.2, 30)) hitEnemy(e, 780 * mul, { melee: true, eff: { burn: 25, kb: mechKb(v, e, 1.5), stun: .3 } });
       const c = V3(v.pos.x + Math.sin(ME.yaw + Math.PI) * 6, v.pos.y + 3, v.pos.z + Math.cos(ME.yaw + Math.PI) * 6); burst(c, 40, COLS.fire, 9, .4, .8, { col2: COLS.fire2, drag: 3 }); Snd.play('chop'); shake(.15); }
   }
-  if (veh) return; // vehicle mode: only the main gun
+  if (veh) altWeapons(v, D, m, dt, mul); else {
   // ---- right mouse ----
   if (id === 'mender') {
     if (mouse.r) { v.breath = (v.breath || 0) - dt; if (v.breath <= 0) { v.breath = .1; const a = V3(v.pos.x, v.pos.y + 6 * D.scale, v.pos.z), b = V3(v.pos.x + Math.sin(ME.yaw + Math.PI) * 20, v.pos.y + 1, v.pos.z + Math.cos(ME.yaw + Math.PI) * 20); fxFlame(a, b); if (Math.random() < .3) sendFx({ k: 'flame', a: pv(a), b: pv(b) });
@@ -10440,6 +10440,7 @@ function mechWeapons(v, D, m, dt) {
       v.bridge = { c, t: 0, ring, disc }; Snd.play('magic'); flashCenterSmall('🌀 SPACE BRIDGE — monsters in the portal get sent back to the rift'); }
     else if (id === 'bastion') { v.barrage = { c: p.clone(), t: 0, n: 40 }; Snd.play('horn'); flashCenterSmall('☄ ORBITAL BARRAGE INCOMING'); }
     else { v.rampage = G.time + 14; mechAura(v, '#ff6a1a'); for (const e of mechTargets(v.pos, 30, 60)) hitEnemy(e, 300, { abil: true, quiet: true, eff: { stun: 3 } }); groundCrack(v.pos, 14, true); Snd.play('rage'); shake(.8); centerMsg('PRIMAL RAMPAGE', 'Huge for 14s · every step is an earthquake · half damage taken'); }
+  }
   }
   // ---- ongoing effects ----
   if (v.spin > G.time) { v.spinT -= dt; if (v.spinT <= 0) { v.spinT = .22; for (const e of mechTargets(v.pos, 12, 40)) hitEnemy(e, 520 * mul, { abil: true, quiet: true, eff: { kb: mechKb(v, e, 1.2), stun: .2 } }); burst(V3(v.pos.x, v.pos.y + 3, v.pos.z), 20, COLS.fire2, 12, .3, .5, { drag: 2 }); Snd.play('chop', v.pos, .5); } }
@@ -10680,6 +10681,14 @@ addEventListener('keydown', e => {
 }, true);
 const exitVehicle0ck = exitVehicle;
 exitVehicle = function () { mechCockpit(false); return exitVehicle0ck(); };
+// Mech credit = share of a monster's health you actually removed. One-shotting a 500 HP monster with 50,000 damage still counts as one monster.
+const hitEnemy0mc = hitEnemy;
+hitEnemy = function (e, base, o) {
+  if (!e || e.isTower || e.isCore || e.dead || !mechCanEarn()) return hitEnemy0mc(e, base, o);
+  const before = Math.max(0, e.hp || 0), r = hitEnemy0mc(e, base, o), after = e.dead ? 0 : Math.max(0, e.hp || 0);
+  const mx = e.maxHp || e.T?.hp || 1, w = e.isPlayer ? 2 : e.T && (e.T.mega ? 15 : e.T.boss ? 8 : 1) || 1;
+  ME.mechCredit = (ME.mechCredit || 0) + Math.max(0, Math.min(before, mx) - after) / mx * w; return r;
+};
 
 // ================= performance: frame limit, cheaper shadows, idle throttling =================
 // A frame limit keeps the GPU from drawing 144+ frames a second on fast screens, which is what heats laptops up.
@@ -10705,6 +10714,7 @@ window.__rg.PERFX = PERFX;
 const MECH_IC = { prime: ['🔫', '🪓', '🌀', '✨', '🚛'], stinger: ['⚡', '🔱', '🔊', '🌀', '🏎'], bastion: ['💥', '☄', '🕳', '🛰', '🛡'], mender: ['🗡', '🔥', '🦖', '🦕', '🐾'] };
 function vbarSlots() {
   const v = ME.veh; if (!v) return null; const t = v.type;
+  if (isMech(t) && v.veh) { const A = ALT[v.mech]; return [['LMB', A.i, A.lmb], ['RMB', v.mech === 'mender' ? '〰' : v.mech === 'stinger' ? '🔥' : v.mech === 'bastion' ? '☄' : '🔫', A.rmb, () => v.mech === 'prime' ? null : [v.cds.alt || 0, v.mech === 'mender' ? 2 : 6]], ['R', '🤖', 'Robot mode', () => [v.cds.r, .8]], ['⇧', '💨', 'Dash', () => [v.cds.dash, 2.5]], ['C', '👁', v.third ? 'Cockpit' : 'Outside'], ['F', '🚪', 'Exit']]; }
   if (isMech(t)) { const D = MECHS[v.mech], W = D.w, I = MECH_IC[v.mech];
     return [['LMB', I[0], W.lmb], ['RMB', I[1], W.rmb.replace(/ \(.*\)/, ''), () => D.cd.rmb ? [v.cds.rmb, D.cd.rmb] : null], ['Q', I[2], W.q, () => [v.cds.q, D.cd.q]], ['E', I[3], W.e, () => [v.cds.e, D.cd.e]],
       ['R', v.veh ? '🤖' : I[4], v.veh ? 'Robot mode' : W.r.replace('Transform: ', ''), () => [v.cds.r, .8]], ['⇧', '💨', 'Dash', () => [v.cds.dash, 2.5]], ['␣', '🔥', 'Jump jets'], ['C', '👁', v.third ? 'Cockpit' : 'Outside'], ['F', '🚪', 'Exit']]; }
@@ -10799,9 +10809,101 @@ const updateHUD5bt = updateHUD;
 updateHUD = function (dt) { const r = updateHUD5bt(dt); try { kamiTick(dt); const c = $('chuteHud'); if (ME.chute && !c) { const el = document.createElement('div'); el.id = 'chuteHud'; el.style.cssText = 'position:fixed;left:50%;top:18%;transform:translateX(-50%);font:700 22px system-ui;color:#fff;text-shadow:0 2px 4px #000;pointer-events:none;z-index:20'; el.textContent = '🪂'; document.body.appendChild(el); } else if (!ME.chute && c) c.remove(); } catch (e) { console.warn('fuel', e); } return r; };
 window.__rg.KAMI = KAMI; window.__rg.launchKami = launchKami;
 
+// ================= mech alt-modes: every mech transforms (R) into its own war vehicle =================
+const ALT = {
+  prime: { n: 'Siege Tank', i: '🛡', spd: 1.7, cam: 3.6, lmb: 'Main cannon', rmb: 'Coax machine gun', tip: 'LMB main cannon · RMB machine gun · R to stand up' },
+  stinger: { n: 'War Bike', i: '🏍', spd: 3.4, cam: 2.3, lmb: 'Twin machine guns', rmb: 'Nitro (double ram damage)', tip: 'LMB guns · RMB nitro · ram everything · R to stand up' },
+  bastion: { n: 'Mortar', i: '🎯', spd: .7, cam: 3.4, lmb: 'Mortar shell (long range)', rmb: 'Cluster salvo', tip: 'LMB lob shells up to 180m · RMB cluster salvo · R to stand up' },
+  mender: { n: 'Tunnel Drill', i: '🌋', spd: 2.4, cam: 2.4, lmb: 'ERUPT (quake + stand up)', rmb: 'Seismic pulse', tip: 'Burrowed: untouchable, shreds whatever you pass under · LMB erupt · RMB seismic pulse' },
+};
+for (const k in ALT) MECHS[k].w.r = 'Transform: ' + ALT[k].n;
+MECH_IC.prime[4] = '🛡'; MECH_IC.stinger[4] = '🏍'; MECH_IC.bastion[4] = '🎯'; MECH_IC.mender[4] = '🌋';
+
+function buildAlt(id) {
+  const D = MECHS[id], g = new THREE.Group(); g.visible = false;
+  const ar = M(D.col, { metalness: .55, roughness: .45 }), ac = M(D.col2, { metalness: .4, roughness: .5 }), dk = M('#24262b', { metalness: .75, roughness: .4 }), mid = M('#4a4e56', { metalness: .7, roughness: .35 });
+  const steel = M('#9aa2ac', { metalness: .9, roughness: .25 }), gl = E(D.glow, 3.2), haz = M('#e8c020', { roughness: .6 });
+  const R = (o, x, y, z) => { o.rotation.set(x, y, z); return o; };
+  const A = { g, wheels: [], mz: [], spin: null, turret: null, tube: null };
+  const wheel = (r, w, x, y, z, p = g) => { const W = new THREE.Group(); W.position.set(x, y, z); p.add(W); R(cyl(r, r, w, 14, dk, 0, 0, 0, W), 0, 0, Math.PI / 2); R(cyl(r * .55, r * .55, w + .04, 8, steel, 0, 0, 0, W, false), 0, 0, Math.PI / 2); box(w + .06, r * .3, r * .3, mid, 0, 0, 0, W, false); A.wheels.push(W); return W; };
+  if (id === 'prime') { // heavy siege tank
+    for (const s of [-1, 1]) { box(.9, 1.1, 6, dk, s * 1.7, .6, 0); for (let i = 0; i < 5; i++) wheel(.45, .95, s * 1.7, .5, -2.2 + i * 1.1); box(.95, .15, 6.1, mid, s * 1.7, 1.2, 0, g, false); }
+    box(2.6, 1.1, 5.4, ar, 0, 1.3, 0); R(box(2.6, .9, 1.2, ar, 0, 1.25, 2.9), -.5, 0, 0); box(2.62, .2, .6, ac, 0, 1.9, 2.2, g, false); for (const s of [-1, 1]) box(.3, .1, 3, haz, s * 1.1, 1.87, -.6, g, false);
+    const T = new THREE.Group(); T.position.set(0, 1.9, -.3); g.add(T); A.turret = T; box(2.2, .9, 2.8, ar, 0, .45, 0, T); R(box(2.2, .6, .9, ar, 0, .5, 1.6, T), -.6, 0, 0); box(.6, .5, .6, dk, .6, 1.1, -.6, T); box(.5, .12, .14, gl, -.5, .95, 1.3, T, false);
+    const B = new THREE.Group(); B.position.set(0, .5, 1.3); T.add(B); R(cyl(.22, .26, 4.6, 12, dk, 0, 0, 2.3, B), Math.PI / 2, 0, 0); R(cyl(.34, .34, .7, 12, mid, 0, 0, 4.4, B), Math.PI / 2, 0, 0); R(cyl(.12, .12, 1.4, 8, dk, .55, .25, .8, B), Math.PI / 2, 0, 0);
+    const mz = new THREE.Group(); mz.position.set(0, 0, 4.9); B.add(mz); A.mz.push(mz); const mz2 = new THREE.Group(); mz2.position.set(.55, .25, 1.6); B.add(mz2); A.mz.push(mz2); A.barrel = B;
+    for (const s of [-1, 1]) cyl(.18, .18, .5, 8, gl, s * 1.2, 1.4, -2.9, g, false).rotation.x = Math.PI / 2;
+  } else if (id === 'stinger') { // war bike
+    const fw = wheel(.95, .55, 0, .95, 2.1), rw = wheel(1.05, .75, 0, 1.05, -2.0); A.front = fw;
+    box(.8, .9, 3.2, ar, 0, 1.6, 0); R(box(.9, .7, 1.4, ar, 0, 2.0, 1.6), -.4, 0, 0); R(cone(.55, 1.4, 4, ac, 0, 1.9, 2.7), Math.PI / 2, Math.PI / 4, 0); box(.6, .3, 1.2, dk, 0, 2.15, -.7); box(.82, .14, 2.6, gl, 0, 1.2, .2, g, false);
+    for (const s of [-1, 1]) { R(box(.1, .1, 1.1, steel, s * .45, 2.6, 1.3), 0, s * .5, 0); R(box(.12, 1.5, .12, steel, s * .35, 1.5, 2.0), .35, 0, 0); R(cyl(.12, .14, 1.6, 8, dk, s * .55, 1.5, 1.6), Math.PI / 2, 0, 0); const m = new THREE.Group(); m.position.set(s * .55, 1.5, 2.45); g.add(m); A.mz.push(m);
+      R(cyl(.16, .2, 1.4, 8, steel, s * .5, 1.0, -2.0), Math.PI / 2 - .25, 0, 0); R(box(.06, .9, 1.4, ac, s * .45, 2.0, -1.4), -.3, 0, 0); }
+  } else if (id === 'bastion') { // mobile mortar
+    for (const s of [-1, 1]) { box(1, 1, 5, dk, s * 1.9, .55, 0); for (let i = 0; i < 4; i++) wheel(.45, 1.05, s * 1.9, .5, -1.7 + i * 1.13); const L = R(box(.35, .25, 2.2, mid, s * 2.6, .45, 2.0), 0, s * .6, 0); box(.6, .15, .6, steel, s * 3.2, .1, 2.9); }
+    box(3, 1.2, 4.6, ar, 0, 1.4, 0); box(3.02, .25, 1, ac, 0, 2.05, -1.6, g, false); for (const s of [-1, 1]) box(.3, .12, 4, haz, s * 1.3, 2.05, .3, g, false);
+    const T = new THREE.Group(); T.position.set(0, 2.1, .2); g.add(T); A.turret = T; cyl(1.3, 1.5, .6, 16, mid, 0, .3, 0, T); box(.5, 1.2, .5, dk, 1.1, .9, -.4, T); box(.5, 1.2, .5, dk, -1.1, .9, -.4, T);
+    const tube = new THREE.Group(); tube.position.set(0, 1.1, -.2); T.add(tube); A.tube = tube; tube.rotation.x = -.9;
+    cyl(.75, .85, 4.6, 16, dk, 0, 2.1, 0, tube); cyl(.9, .9, .6, 16, ar, 0, .6, 0, tube); cyl(.82, .82, .3, 16, gl, 0, 3.0, 0, tube, false); cyl(.9, .8, .4, 16, mid, 0, 4.3, 0, tube);
+    const m = new THREE.Group(); m.position.set(0, 4.7, 0); tube.add(m); A.mz.push(m);
+    for (let i = 0; i < 3; i++) R(box(.2, .2, 1.6, steel, -.9 + i * .9, 2.6, -2.2), 0, 0, 0);
+  } else { // tunnel drill: half underground
+    const H = new THREE.Group(); H.position.y = -.7; g.add(H); A.hull = H;
+    R(cyl(1.5, 1.5, 4.6, 16, ar, 0, 1.4, -.4, H), Math.PI / 2, 0, 0); for (const z of [-2.1, -.6, .9]) R(cyl(1.56, 1.56, .3, 16, ac, 0, 1.4, z, H, false), Math.PI / 2, 0, 0);
+    for (const s of [-1, 1]) { box(.8, 1.1, 4.4, dk, s * 1.7, .7, -.4, H); R(box(.2, 1.6, .9, ac, s * 1.2, 3.0, -1.4, H), 0, 0, s * .4); }
+    for (let i = 0; i < 4; i++) R(cone(.25, .9, 4, dk, 0, 2.9, -2.2 + i * .7, H), -.4, 0, 0); box(.9, .2, .5, gl, 0, 2.5, 1.2, H, false);
+    const S = new THREE.Group(); S.position.set(0, 1.4, 1.9); H.add(S); A.spin = S; R(cone(1.45, 3.2, 12, steel, 0, 0, 1.6, S), Math.PI / 2, 0, 0);
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; R(box(.18, .14, 2.6, haz, Math.cos(a) * .8, Math.sin(a) * .8, 1.2, S, false), 0, 0, a).rotation.y = -Math.cos(a) * .3; }
+    const m = new THREE.Group(); m.position.set(0, 1.4, 4.5); H.add(m); A.mz.push(m);
+  }
+  return A;
+}
+const buildMechModel0t = buildMechModel;
+buildMechModel = function (id) { const m = buildMechModel0t(id); m.alt = buildAlt(id); m.g.add(m.alt.g); return m; };
+
+// per-frame alt-mode animation
+function altTick(v, m, dt, spd, cy) {
+  const A = m.alt, fo = v.fold, D = MECHS[v.mech]; if (!A) return;
+  const on = fo > .5; if (m.body.visible === on) m.body.visible = !on; if (A.g.visible !== on) A.g.visible = on; if (!on) return;
+  A.g.scale.setScalar(D.scale * Math.min(1, .35 + (fo - .5) * 1.4));
+  for (const w of A.wheels) w.rotation.x += spd * dt / .9;
+  const aimY = angDiff(0, cy - v.yaw);
+  if (A.turret) A.turret.rotation.y += angDiff(A.turret.rotation.y, aimY) * Math.min(1, dt * 6);
+  if (A.barrel) A.barrel.rotation.x = clamp(ME.pitch, -.35, .25) * -1 + (v.recoil || 0) * .3;
+  if (A.tube) A.tube.rotation.x = -.95 + (v.recoil || 0) * .2;
+  v.recoil = Math.max(0, (v.recoil || 0) - dt * 3);
+  if (v.mech === 'stinger') { A.g.rotation.z = lerp(A.g.rotation.z, clamp(angDiff(v.yaw, Math.atan2(v.mvx, v.mvz) || v.yaw) * -1.2, -.45, .45), dt * 5); if (A.front) A.front.rotation.y = clamp(aimY, -.5, .5); if (v.nitro > G.time && Math.random() < dt * 30) burst(V3(v.pos.x - Math.sin(v.yaw) * 4, v.pos.y + 1.4, v.pos.z - Math.cos(v.yaw) * 4), 3, COLS.cyan, 3, .3, .6); }
+  if (A.spin) { A.spin.rotation.z += dt * (8 + spd); if (spd > 2 && Math.random() < dt * 25) { const b = V3(v.pos.x + Math.sin(v.yaw) * 4, v.pos.y + .3, v.pos.z + Math.cos(v.yaw) * 4); burst(b, 6, COLS.dust, 5, .7, 1, { up: 1, normal: true, a: .7 }); }
+    if (spd > 2 && Math.random() < dt * 6) Snd.play('slam', v.pos, .15); }
+}
+// burrowed drill takes no damage
+const vehicleDamage0t = vehicleDamage;
+vehicleDamage = function (a) { const v = ME.veh; if (v && v.mech === 'mender' && v.veh) return; return vehicleDamage0t(a); };
+
+function altWeapons(v, D, m, dt, mul) {
+  const A = m.alt, id = v.mech; if (!A || v.fold < .6) return; v.cds.alt = (v.cds.alt ?? 0);
+  const muz = (i = 0) => A.mz[i % A.mz.length].getWorldPosition(V3());
+  if (id === 'prime') {
+    if (mouse.l && v.fireCd <= 0) { v.fireCd = .85; v.recoil = 1; const p = vehAimPoint(400).p; mechShot(muz(0), p, 220, 2200, '#ffb040', 'rocket', 8); fxExplosion(muz(0), 1.2); flashLight(muz(0), '#ffb040', 60, .12); Snd.play('cannon'); shake(.35); }
+    if (mouse.r && v.cds.alt <= 0) { v.cds.alt = .07; const p = vehAimPoint(300).p; mechShot(muz(1), p, 240, 140, '#ffe14a'); if (Math.random() < .5) Snd.play('plasma', null, .5); }
+  } else if (id === 'stinger') {
+    if (mouse.l && v.fireCd <= 0) { v.fireCd = .055; v.gun ^= 1; const p = vehAimPoint(300).p; mechShot(muz(v.gun), p, 240, 120, '#ffe14a'); Snd.play('plasma', null, .6); }
+    if (mouse.r && v.cds.alt <= 0) { v.cds.alt = 6; v.nitro = G.time + 2.5; Snd.play('dash'); shake(.25); flashCenterSmall('🔥 NITRO'); }
+  } else if (id === 'bastion') {
+    const tgt = () => { let { p } = vehAimPoint(600); const dx = p.x - v.pos.x, dz = p.z - v.pos.z, d = Math.hypot(dx, dz); if (d > 180) { p = V3(v.pos.x + dx / d * 180, 0, v.pos.z + dz / d * 180); } else if (d < 15) { p = V3(v.pos.x + Math.sin(ME.yaw + Math.PI) * 15, 0, v.pos.z + Math.cos(ME.yaw + Math.PI) * 15); } p.y = heightAt(p.x, p.z); return p; };
+    const lob = (a, b, r, dmg) => { const d = Math.hypot(b.x - a.x, b.z - a.z), dur = .9 + d / 110, arc = 12 + d * .35; spawnTween('cannon', a, b, dur, arc, q => { explodeAt(q, r, dmg * mul, { stun: 1 }, 'fire', false); fxExplosion(q, r * .5); if (r > 8) groundCrack(q, r, false); }); sendFx({ k: 'tw', kind: 'cannon', a: pv(a), b: pv(b), d: dur, arc }); };
+    if (mouse.l && v.fireCd <= 0) { v.fireCd = .7; v.recoil = 1; const b = tgt(); lob(muz(), b, 9, 2600); mechWarn && mechWarn(b, 9, .9 + Math.hypot(b.x - v.pos.x, b.z - v.pos.z) / 110, '#ffb040'); burst(muz(), 25, COLS.smoke, 5, .8, 1.2, { up: 1 }); Snd.play('cannon'); shake(.3); }
+    if (mouse.r && v.cds.alt <= 0) { v.cds.alt = 6; v.recoil = 1; const c = tgt(); for (let i = 0; i < 8; i++) { const b = V3(c.x + rand(-11, 11), 0, c.z + rand(-11, 11)); b.y = heightAt(b.x, b.z); setTimeout(() => ME.veh === v && lob(muz(), b, 6, 1100), i * 110); } Snd.play('horn'); }
+  } else {
+    if (mouse.r && v.cds.alt <= 0) { v.cds.alt = 2; const c = v.pos.clone(); for (const e of mechTargets(c, 13, 40)) hitEnemy(e, 1000 * mul, { abil: true, eff: { stun: 1, kb: mechKb(v, e, 2) } }); groundCrack(c, 12, true); shake(.4); Snd.play('vboom', v.pos, .6); }
+    if (mouse.l && v.fireCd <= 0) { v.fireCd = 1; const c = v.pos.clone(); for (const e of mechTargets(c, 17, 60)) { hitEnemy(e, 3400 * mul, { abil: true, eff: { stun: 2.5, kb: mechKb(v, e, 5) } }); if (mechHost() && !e.dead && !e.T.boss && !e.T.flying) e.vy = 14; }
+      groundCrack(c, 17, true); fxExplosion(V3(c.x, c.y + 1, c.z), 8); for (let i = 0; i < 10; i++) burst(V3(c.x + rand(-6, 6), c.y + .5, c.z + rand(-6, 6)), 12, COLS.dust, 9, 1, 1.4, { up: 1 }); Snd.play('vboom'); shake(1); v.veh = false; v.vy = 16; v.cds.r = .8; flashCenterSmall('🌋 ERUPTION!'); }
+  }
+}
+
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
+  { v: '3.1', d: 'Dec 14, 2026', items: ['Every mech now transforms (R) into its own war vehicle: Vanguard becomes a Siege Tank (main cannon + machine gun), Striker a War Bike (twin guns + nitro ram), Dreadnought a long-range Mortar (shells up to 180m + cluster salvo), and Ravager a Tunnel Drill that burrows untouchable under the monsters and ERUPTS out of the ground', 'Mech meter is slower and fair: it counts how much of each monster\'s health you removed, so overkill from a one-shot build no longer fills it (about 40 monsters\' worth + 1 per wave; bosses count extra)'] },
   { v: '3.0', d: 'Dec 14, 2026', items: ['MECHS REBUILT: bigger, detailed titan-style war machines with about 5x the firepower and 2-3x the armor, 150 seconds of power', 'New kits with giant-robot powers: Vanguard (Energon Axe, Axe Whirlwind, Matrix Overdrive invincibility + piercing beam), Striker (chain-lightning Stinger Lance, Sonic Boom, Space Bridge that sends monsters back to the rift), Dreadnought (charged Fusion Blast, Dark Energon black hole, Orbital Barrage), Ravager (Flame Sword, Fire Breath, Dino Leap, Primal Rampage)', 'R transforms your mech into vehicle mode to race and ram through monsters', 'Cockpit view: you now pilot from inside the mech so it never blocks your view (C swaps to outside view)', 'Stomps and slams crack the ground instead of drawing a ring', 'In any vehicle, jet or mech the ability bar swaps to that machine\'s weapons and controls (with cooldowns), and the long instruction line and the number-key strip are hidden', 'Jets and gunships now run out of fuel (about 60s, 45s if you hold boost; gunship 75s). When the tank is empty you bail out and float down on a parachute', 'New jet upgrade, Kamikaze Protocol: the empty jet crashes into monsters, then manual kamikaze with B aimed at your crosshair, then a napalm warhead'] },
   { v: '2.9', d: 'Dec 14, 2026', items: ['Fix: the mech menu now stays open as long as you hold V. Move the mouse to highlight a mech, then click or let go of V to call it (or press 1-4). Let go without picking to cancel'] },
   { v: '2.8', d: 'Dec 14, 2026', items: ['The mech meter now fills from damage you deal on foot instead of kills (more needed in later waves)', 'The mech meter and the in-mech panel moved to the left side of the screen'] },
