@@ -10136,7 +10136,7 @@ const updateHUD2bt = updateHUD;
 updateHUD = function (dt) { const r = updateHUD2bt(dt); const el = document.getElementById('clickAim'); if (el && el.style.display !== 'none' && (locked || uiBlocking() || !$('pause').classList.contains('hidden') || G.state !== 'play')) el.style.display = 'none'; return r; };
 
 // ================= MECHS: earned with on-foot kills, called down from orbit =================
-const MECH_KILLS = 30;      // on-foot kills to charge the mech meter
+const mechNeed = () => 5000 + 200 * (G.wave || 0);   // on-foot damage needed to charge the mech meter
 const MECH_POWER = 120;     // seconds of power after landing
 const MECHS = {
   prime: { n: 'Vanguard Prime', i: '🛡', col: '#c8202a', col2: '#1f4fa8', glow: '#7fd8ff', hp: 7000, spd: 11, armor: .35, scale: 1,
@@ -10159,7 +10159,7 @@ for (const id of MECH_IDS) {
   VEH_ICON[k] = D.i;
 }
 const isMech = t => typeof t === 'string' && t.startsWith('mech_');
-const MECHST = { k: 0, lastKills: 0, pick: false, ready: false };
+const MECHST = { k: 0, lastD: 0, pick: false, ready: false };
 
 function buildMechModel(id) {
   const D = MECHS[id], g = new THREE.Group(), body = new THREE.Group(); g.add(body); body.scale.setScalar(D.scale);
@@ -10205,11 +10205,11 @@ vehModel0 = function (type, acc) { return isMech(type) ? buildMechModel(type.sli
 function mechCanEarn() { return ME.alive && !ME.inVeh && ME.manned < 0 && !ME.cmd; }
 function mechModeOk() { return G.state === 'play' && !isHub() && !isVMode(); }
 function mechMeterTick() {
-  if (ME.kills < MECHST.lastKills) MECHST.lastKills = ME.kills;
-  const dk = ME.kills - MECHST.lastKills; MECHST.lastKills = ME.kills;
-  if (dk > 0 && mechCanEarn() && !(ME.veh && isMech(ME.veh.type)) && MECHST.k < MECH_KILLS) {
-    MECHST.k = Math.min(MECH_KILLS, MECHST.k + dk);
-    if (MECHST.k >= MECH_KILLS && !MECHST.ready) { MECHST.ready = true; centerMsg('⚡ MECH READY', 'Hold V to call down your mech'); Snd.play('win'); }
+  const D0 = ME.dmgDealt || 0; if (D0 < MECHST.lastD) MECHST.lastD = D0;
+  const dk = D0 - MECHST.lastD; MECHST.lastD = D0; const need = mechNeed();
+  if (dk > 0 && mechCanEarn() && !(ME.veh && isMech(ME.veh.type)) && !MECHST.ready) {
+    MECHST.k = Math.min(need, MECHST.k + dk);
+    if (MECHST.k >= need && !MECHST.ready) { MECHST.ready = true; centerMsg('⚡ MECH READY', 'Hold V to call down your mech'); Snd.play('win'); }
   }
 }
 function mechPickOpen(on) {
@@ -10241,7 +10241,7 @@ function mechEnd(reason) {
   explodeAt(V3(p.x, p.y + 1, p.z), 12, 700, { stun: 1 }, 'fire', false);
   if (was) { ME.pos.set(p.x + 4, heightAt(p.x + 4, p.z), p.z); ME.vel.set(0, 10, 0); if (ME.vm) ME.vm.g.visible = true; }
   if (ME.vehPrev) { ME.veh = ME.vehPrev; ME.vehPrev = null; scene.add(ME.veh.m.g); }
-  centerMsg(reason === 'power' ? 'MECH POWER DEPLETED' : 'MECH DESTROYED', 'Its core went critical — kill 30 more on foot to call another');
+  centerMsg(reason === 'power' ? 'MECH POWER DEPLETED' : 'MECH DESTROYED', 'Its core went critical — deal more damage on foot to call another');
 }
 const destroyVehicle0m = destroyVehicle;
 destroyVehicle = function () { if (ME.veh && isMech(ME.veh.type)) return mechEnd('dead'); return destroyVehicle0m(); };
@@ -10421,7 +10421,7 @@ addEventListener('keyup', e => { if (e.code !== 'KeyV' || !mechVT) return; e.sto
 // ---------- HUD ----------
 function mechHud() {
   let el = $('mechHud'); const setH = h => { if (el._h !== h) { el._h = h; el.innerHTML = h; } };
-  if (!el) { el = document.createElement('div'); el.id = 'mechHud'; el.style.cssText = 'position:fixed;left:50%;bottom:118px;transform:translateX(-50%);z-index:20;pointer-events:none;font:700 12px system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px #000;text-align:center;min-width:260px'; document.body.appendChild(el); }
+  if (!el) { el = document.createElement('div'); el.id = 'mechHud'; el.style.cssText = 'position:fixed;left:14px;top:46%;z-index:20;pointer-events:none;font:700 12px system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px #000;text-align:left;width:190px;background:rgba(10,12,18,.55);border-radius:8px;padding:6px 8px'; document.body.appendChild(el); }
   if (G.state !== 'play' || isHub() || isVMode()) { if (el.style.display !== 'none') el.style.display = 'none'; return; }
   if (el.style.display) el.style.display = '';
   const v = ME.veh;
@@ -10430,12 +10430,12 @@ function mechHud() {
     const hpP = Math.max(0, v.hp / v.maxHp * 100);
     setH(`<div style="font-size:14px">${D.i} ${D.n} · ⚡ ${Math.ceil(v.power)}s${ME.inVeh ? '' : ' · <span style="color:#ffd36b">press F at your mech to board</span>'}</div>
       <div style="height:9px;background:#0008;border:1px solid #fff4;border-radius:5px;margin:3px 0;overflow:hidden"><div style="height:100%;width:${hpP}%;background:${hpP > 35 ? '#5fd85f' : '#ff4a3a'}"></div></div>
-      ${ME.inVeh ? `<div style="font-weight:600;opacity:.95">LMB ${D.w.lmb} · RMB ${D.w.rmb} ${D.cd.rmb ? cd('rmb') : ''} · Q ${D.w.q} ${cd('q')} · E ${D.w.e} ${cd('e')} · Shift dash ${cd('dash')} · Space jets</div>` : ''}`);
+      ${ME.inVeh ? `<div style="font-weight:600;opacity:.95;line-height:1.5">LMB ${D.w.lmb}<br>RMB ${D.w.rmb} ${D.cd.rmb ? cd('rmb') : ''}<br>Q ${D.w.q} ${cd('q')}<br>E ${D.w.e} ${cd('e')}<br>Shift dash ${cd('dash')} · Space jets</div>` : ''}`);
     return;
   }
-  const f = MECHST.k / MECH_KILLS;
-  setH(MECHST.ready ? `<div style="font-size:15px;color:#7fd8ff">⚡ MECH READY — hold <span style="border:1px solid #fff;border-radius:4px;padding:0 5px">V</span></div>`
-    : `<div style="opacity:.85">MECH ${MECHST.k}/${MECH_KILLS} on-foot kills${mechCanEarn() ? '' : ' <span style="color:#ff9a6a">(paused — get on foot)</span>'}</div><div style="height:5px;width:220px;margin:2px auto;background:#0008;border-radius:3px;overflow:hidden"><div style="height:100%;width:${f * 100}%;background:#7fd8ff"></div></div>`);
+  const need = mechNeed(), f = Math.min(1, MECHST.k / need);
+  setH(MECHST.ready ? `<div style="font-size:14px;color:#7fd8ff">⚡ MECH READY<br>hold <span style="border:1px solid #fff;border-radius:4px;padding:0 5px">V</span></div>`
+    : `<div style="opacity:.85">🤖 MECH ${Math.floor(f * 100)}%${mechCanEarn() ? '' : ' <span style="color:#ff9a6a">(paused — on foot only)</span>'}</div><div style="height:5px;width:100%;margin:3px 0 0;background:#0008;border-radius:3px;overflow:hidden"><div style="height:100%;width:${f * 100}%;background:#7fd8ff"></div></div>`);
 }
 
 // ================= MEGA BOSSES: every 10th wave =================
@@ -10599,6 +10599,7 @@ window.__rg.PERFX = PERFX;
 // ================= version number + "what's new" on the home screen =================
 // Add a new entry at the TOP of CHANGELOG for every release; the first entry's version is the one shown.
 const CHANGELOG = [
+  { v: '2.8', d: 'Dec 14, 2026', items: ['The mech meter now fills from damage you deal on foot instead of kills (more needed in later waves)', 'The mech meter and the in-mech panel moved to the left side of the screen'] },
   { v: '2.7', d: 'Dec 14, 2026', items: ['Performance: the game is capped at 60 frames a second by default (Settings → Frame limit: 30 for coolest and quietest, or Unlimited), menus and the pause screen draw far less, shadows and glow are much cheaper, and a bug that redrew every ally health bar twice a frame is fixed. Your computer should run cooler and smoother'] },
   { v: '2.6', d: 'Dec 14, 2026', items: ['MECHS: get 30 kills on foot (not in a vehicle, tower or command view) to charge the mech meter, then hold V and pick one of 4 mechs to drop from orbit: Vanguard Prime, Stinger, Bastion and Mender. Each has a main gun, right-click weapon, Q ability, E ultimate, Shift dash and Space jump jets, and lasts 120 seconds', 'MEGA BOSSES every 10th wave: Gorgathar the World-Eater, Nyxara Queen of the Void, Pyroclast the Molten King and Stormtalon the Thunder Roc. Red circles warn where attacks land, and they get STAGGERED after big attacks (+50% damage taken)', 'Call your vehicle anywhere on the map when no monster is within 40 m, not just at the castle', 'Shift + mouse wheel in command view scrolls through the tower strikes', 'The Missile READY tag moved down so the pickup slots no longer cover it'] },
   { v: '2.5', d: 'Dec 13, 2026', items: ['One player level for your whole account (shown on the home screen and HUD) instead of a level per race and class', 'Fix: after closing the pause menu, market or any other screen, the mouse no longer comes loose from the crosshair. If the browser needs a click first, the game says "Click to resume aiming"'] },
