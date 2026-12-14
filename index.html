@@ -385,6 +385,7 @@ body.vmode #vmHud{display:block}body.hub .nohub,body.hub #topc,body.hub #buildBa
   <div id="musicSlots"></div>
   <div class="setrow"><span>Graphics</span><select id="sQual"><option value="high">High (bloom + shadows)</option><option value="med">Medium (shadows)</option><option value="low">Low (fastest)</option></select><b></b></div>
   <div class="setrow"><span>Invert mouse Y</span><input type="checkbox" id="sInv" style="width:20px;height:20px"><b></b></div>
+  <div class="setrow"><span>Unbreakable towers (co-op)</span><input type="checkbox" id="sGod" style="width:20px;height:20px"><b></b></div>
   <div class="setrow"><span>Challenge (monsters also scale with your levels &amp; towers)</span><select id="sDiff"><option value="normal">Normal</option><option value="hard">Hard</option><option value="brutal">Brutal</option><option value="mythic">Mythic</option></select><b></b></div>
   <div class="setrow"><span>Jetpack missile fires on its own (off = press Ctrl)</span><input type="checkbox" id="sMiss" style="width:20px;height:20px"><b></b></div>
   <h3 style="font-family:Cinzel,serif;color:#ffd560;margin:14px 0 4px">Number hotkeys</h3><div style="color:#9a8f7a;font-size:12px;margin-bottom:4px">Pick what each number key does. (In build mode, a tower menu or the skills panel the numbers keep their own meaning.)</div><div id="hotList"></div>
@@ -2922,6 +2923,11 @@ function statusVisuals(e, dt) {
   e.stIco.forEach((s, i) => { const ic = icons[i]; s.visible = !!ic && !e.dead; if (!ic) return; if (s.userData.ic !== ic) { s.material.map = statusTex(ic); s.material.needsUpdate = true; s.userData.ic = ic; } s.position.set(x + (i - (icons.length - 1) / 2) * .55, y + h + 1.05 + Math.sin(G.time * 4 + i) * .06, z); });
 }
 function clearStatusIcons(e) { if (e.stIco) for (const s of e.stIco) scene.remove(s); e.stIco = null; }
+// gold, tower reinforcement and wave pacing knobs (used across files)
+const GOLD_KILL = 2.5; // kill gold multiplier
+const RF = new Map(); // tower spot -> reinforcement level (0-3), each +60% max health
+// waves ramp up through more and tougher monsters; every 4th wave (and the one right after a boss) is a lighter breather
+function waveCurve(n) { if (n % 5 === 0) return 1 + Math.max(0, n - 8) * .03; if (n % 4 === 3) return .62; if (n > 5 && n % 5 === 1) return .78; return 1 + Math.max(0, n - 8) * .03; }
 // ===================== GAME STATE / ENEMIES / TOWERS / BUILDING =====================
 const G = { state: 'loading', isHost: true, online: false, myId: 'host', gold: 260, lives: 20, maxLives: 20, wave: 0, phase: 'build', phaseT: 50, spawnQ: [], waveClock: 0, over: false, time: 0, nextE: 1, nextB: 1, nextS: 1, best: 0 };
 const PL = new Map(), EN = new Map(), TW = new Map(), BD = new Map(), SO = new Map();
@@ -2941,7 +2947,7 @@ function createEnemy(type, id, remote) {
 }
 function spawnEnemy(type, opts = {}) {
   const e = createEnemy(type, G.nextE++, false); const n = Math.max(1, PL.size);
-  const sc = (1 + (Math.max(1, G.wave) - 1) * .14 + Math.max(0, G.wave - 10) * .06) * (1 + .55 * (n - 1));
+  const sc = 1 + .55 * (n - 1); // monsters keep their base stats; later waves get harder through numbers and tougher types
   e.hp = e.maxHp = Math.round(e.T.hp * sc * (opts.wild ? 1 : diffHp())); e.d = opts.d || 0; e.lane = opts.lane || 0; e.off = e.T.flying ? rand(-3, 3) : rand(-2.2, 2.2);
   if (opts.wild) { e.wild = { x: opts.x, z: opts.z }; e.pos.set(opts.x + rand(-4, 4), 0, opts.z + rand(-4, 4)); }
   else { const p = ePath(e, e.d); e.pos.set(p.x - p.tz * e.off, p.y, p.z + p.tx * e.off); }
@@ -2981,7 +2987,7 @@ function damageEnemy(e, amt, by, eff) {
 function killEnemy(e, by) {
   if (e.dead) return;
   if (e.T.revive && !e.revived) { e.revived = true; e.hp = e.maxHp * .5; e.stun = 2; e.poisonT = e.burnT = 0; const p = V3(e.pos.x, e.pos.y + 1, e.pos.z); burst(p, 20, COLS.white, 3, .6, .3, { normal: true, grav: 6 }); return; }
-  e.dead = true; if (!e.noGold) G.gold += e.T.gold;
+  e.dead = true; if (!e.noGold) G.gold += Math.round(e.T.gold * GOLD_KILL);
   if (e.T.split && G.isHost) for (let i = 0; i < 2; i++) { const r = spawnEnemy(e.T.split, { d: Math.max(0, e.d - i) }); if (e.wild) { r.wild = e.wild; } r.pos.set(e.pos.x + rand(-1, 1), e.pos.y, e.pos.z + rand(-1, 1)); }
   const m = { t: 'kill', id: e.id, k: by, xp: e.T.xp, g: e.T.gold, ty: e.type };
   const pl = PL.get(by); if (pl) pl.kills = (pl.kills || 0) + 1;
@@ -3056,7 +3062,7 @@ function updateEnemiesHost(dt) {
     if (!e.wild && !e.dead && !G.core) { pathAt(PATH.len, _tmpT); if (Math.hypot(e.pos.x - _tmpT.x, e.pos.z - _tmpT.z) < 2.2 + T.r) { reachEnd(e); continue; } }
     if (T.healer && e.atkCd <= 0) {
       let hurt = null; for (const o of EN.values()) if (o !== e && !o.dead && o.hp < o.maxHp * .85 && o.pos.distanceTo(e.pos) < 11) { hurt = o; break; }
-      if (hurt) { e.atkCd = T.rate; e.atkAnim = .4; const a = V3(e.pos.x, e.pos.y + 2.4, e.pos.z), b = V3(hurt.pos.x, hurt.pos.y + hurt.T.bodyY, hurt.pos.z); const amt = 30 + G.wave * 4;
+      if (hurt) { e.atkCd = T.rate; e.atkAnim = .4; const a = V3(e.pos.x, e.pos.y + 2.4, e.pos.z), b = V3(hurt.pos.x, hurt.pos.y + hurt.T.bodyY, hurt.pos.z); const amt = 40;
         spawnTween('heal', a, b, .5, .8, () => { if (!hurt.dead) hurt.hp = Math.min(hurt.maxHp, hurt.hp + amt); }); sendFx({ k: 'tw', kind: 'heal', a: pv(a), b: pv(b), d: .5, arc: .8 }); }
     }
     if (enemySpecial(e, players, dt)) continue;
@@ -3069,7 +3075,7 @@ function updateEnemiesHost(dt) {
     if (tgt) {
       const dx = tgt.pos.x - e.pos.x, dz = tgt.pos.z - e.pos.z, d = Math.hypot(dx, dz);
       // anti-air crews reach aircraft from far away but have to walk up close to hit buildings
-      const range = T.ranged ? (T.groundRange && (tgt.kind === 'tower' || tgt.kind === 'piece') ? T.groundRange : T.ranged) : T.r + (tgt.kind === 'piece' ? 1.1 : tgt.kind === 'tower' ? 2.4 : tgt.kind === 'player' ? 1.3 : .95);
+      const range = T.ranged ? (tgt.kind === 'tower' || tgt.kind === 'piece' ? Math.min(T.groundRange || T.ranged, 18) : T.ranged) : T.r + (tgt.kind === 'piece' ? 1.1 : tgt.kind === 'tower' ? 2.4 : tgt.kind === 'player' ? 1.3 : .95);
       if (tgt.kind === 'player' && !T.flying && d < T.r + .9 && d > 1e-3) { const k = (T.r + .9) / d; e.pos.x = tgt.pos.x - dx * k; e.pos.z = tgt.pos.z - dz * k; }
       e.tyaw = Math.atan2(dx, dz);
       if (d > range && tgt.kind !== 'piece') { if (tgt.kind === 'soldier' && e.blockedBy === tgt.ref && d < 16) { e.state = 1; } else { moveToward(e, tgt.pos.x, tgt.pos.z, spd * 1.05, dt); e.state = 0; } }
@@ -3102,7 +3108,7 @@ function updateEnemiesHost(dt) {
   }
 }
 function enemyAttack(e, tgt) {
-  const T = e.T; e.atkAnim = .4; const dmg = T.dmg * (1 + G.wave * .045) * diffDmg();
+  const T = e.T; e.atkAnim = .4; const dmg = T.dmg * diffDmg();
   if (tgt.kind === 'unit' || tgt.kind === 'castle') { fwAttack(e, tgt, dmg); return; }
   if (T.aa && aaAttack(e, tgt, dmg)) { e.atkAnim = .4; return; }
   if (T.ranged && !(T.healer && tgt.kind !== 'player')) {
@@ -3176,7 +3182,7 @@ function updateEnemyVisuals(dt) {
 // ---------- waves ----------
 function makeWave(n) {
   const q = []; let t = 0;
-  const dc = diffCount(); const add = (type, count, gap, after = 2.5) => { count = Math.min(Math.round(count * (ETYPES[type].boss ? 1 : dc)), 48); gap /= Math.sqrt(dc); for (let i = 0; i < count; i++) { q.push({ t, type }); t += gap; } t += after; };
+  const dc = diffCount() * waveCurve(n); const add = (type, count, gap, after = 2.5) => { count = Math.min(Math.round(count * (ETYPES[type].boss ? 1 : dc)), 48); gap /= Math.sqrt(dc); for (let i = 0; i < count; i++) { q.push({ t, type }); t += gap; } t += after; };
   add('goblin', 6 + n * 2, Math.max(.45, 1 - n * .03));
   if (n >= 2) add('wolf', Math.floor(2 + n * 1.2), .6);
   if (n >= 3) add('orc', 1 + Math.floor(n * .9), 1.3);
@@ -3219,16 +3225,16 @@ function startWave(early) {
 }
 function endWave() {
   if (G.mode === 'siege' && !G.core && G.wave >= G.SIEGE_WAVES) { G.phase = 'build'; siegeEnd('def'); return; }
-  G.phase = 'build'; G.phaseT = G.mode === 'siege' ? 20 : 28; const bonus = (25 + G.wave * 8) * (G.hordes || 1); G.hordes = 1; G.gold += bonus; G.best = Math.max(G.best, G.wave);
+  G.phase = 'build'; G.phaseT = G.mode === 'siege' ? 20 : 28; const bossW = G.wave % 5 === 0; const bonus = Math.round((150 + G.wave * 50 + (bossW ? 600 + G.wave * 80 : 0)) * (G.hordes || 1) * (G.mode === 'siege' ? .6 : 1)); G.hordes = 1; G.gold += bonus; G.best = Math.max(G.best, G.wave);
   for (const c of WORLD.chests) c.open = false;
   for (const t of WORLD.trees) if (!t.alive) setTreeAlive(t, true);
   spawnWildGuards();
-  const m = { t: 'wend', w: G.wave, b: bonus }; if (G.online) Net.bcast(m); onWaveEnd(m);
+  const m = { t: 'wend', w: G.wave, b: bonus, boss: bossW ? 1 : 0 }; if (G.online) Net.bcast(m); onWaveEnd(m);
   saveRun();
 }
 function onWaveStart(m) { G.wave = m.w; G.phase = 'wave'; Snd.play('horn'); centerMsg(m.h > 1 ? `${m.h} HORDES AT ONCE!` : `WAVE ${m.w}`, m.h > 1 ? `Wave ${m.w} joins the fight · +${m.b} gold` : m.w % 5 === 0 ? `${ETYPES[BOSS_ORDER[(m.w / 5 - 1) % BOSS_ORDER.length]].name} leads this assault!` : 'The horde marches from the Rift!'); if (m.b && !(m.h > 1)) feed(`⏩ Called early: +${m.b} team gold`); if (m.cr) earnCrowns(m.cr, m.h > 1 ? 'extra horde called' : 'wave called early'); ME.shrineUsed = false; }
 function onWaveEnd(m) {
-  G.phase = 'build'; centerMsg('WAVE CLEARED', `+${m.b} gold · Treasure chests restocked`); Snd.play('win');
+  G.phase = 'build'; centerMsg(m.boss ? 'BOSS WAVE CLEARED!' : 'WAVE CLEARED', `${m.boss ? '👑 Boss bounty! ' : ''}+${m.b} gold · Treasure chests restocked${waveCurve(m.w + 1) < .9 ? ' · next wave is a breather' : ''}`); Snd.play('win');
   for (const c of WORLD.chests) c.open = false; for (const t of WORLD.trees) if (!t.alive) setTreeAlive(t, true);
   ME.wood += 10; if (PROF.race === 'dwarf') ME.wood += 10; ME.shrineUsed = false; earnCrowns(10 + m.w * 2, 'wave cleared'); statAdd('waves'); PROF.stats.best = Math.max(PROF.stats.best || 0, m.w);
   saveProf();
@@ -3250,7 +3256,7 @@ function resetGame() {
   for (const s of TW.keys()) applyTower(s, null); for (const s of [...RUINS.keys()]) setRuin(s, null); G.hordes = 1; G.troopCd = 0; G.war = null; G.cmdBy = null; for (const id of [...BD.keys()]) removeBuild(id, false);
   for (const s of SO.values()) scene.remove(s.model.g); SO.clear();
   G.rift = 0; G.breach = 0; G.breaching = false; if (G.isHost) applyRelics([]); for (const t of TW.values()) t.manLocal = false; if (ME.manned >= 0) ME.manned = -1;
-  G.gold = G.mode === 'siege' ? 320 : 260; G.lives = G.maxLives; G.wave = 0; G.phase = 'build'; G.phaseT = 45; G.over = false; G.spawnQ = []; G.waveClock = 0;
+  G.gold = G.mode === 'siege' ? 600 : 900; G.lives = G.maxLives; G.wave = 0; G.phase = 'build'; G.phaseT = 45; G.over = false; G.spawnQ = []; G.waveClock = 0;
   for (const c of WORLD.chests) c.open = false; for (const t of WORLD.trees) if (!t.alive) setTreeAlive(t, true);
   for (const p of PL.values()) { p.kills = 0; p.deaths = 0; p.dmg = 0; }
   if (G.isHost) spawnWildGuards();
@@ -4088,7 +4094,7 @@ function hostTowerDamage(spot, a, pid) {
   t.hp = (t.hp ?? towerMaxHp(t)) - Math.min(a, 500);
   if (t.hp <= 0) { const nm = TOWERS[t.type].name; applyTower(spot, null); const m = { t: 'tower', s: spot, ty: null, l: 0, by: pid }; if (G.online) Net.bcast(m); const h = `<b>${esc(pl.name)}</b> destroyed a ${nm}!`; feed(h); if (G.online) Net.bcast({ t: 'feed', h }); G.rift += 40; }
 }
-function towerMaxHp(t) { return 1200 + 800 * (t.lvl - 1); }
+function towerMaxHp(t) { return Math.round((3500 + 2500 * (Math.min(4, t.lvl) - 1)) * (1 + .6 * (RF.get(t.spot) || 0))); }
 
 // ---------- player death / PvP credit (host) ----------
 function hostPlayerDied(vid, kid) {
@@ -5509,7 +5515,7 @@ function strikeFx(k, x, z, r) {
 // ---------- strike damage (host) ----------
 function hostStrike(spot, x, z, pid) {
   const t = TW.get(spot); if (!t || t.lvl < 4 || !ULTS[t.type] || ultCd(t) > 0) return; const U = ULTS[t.type];
-  if (G.cmdBy && G.cmdBy !== pid) return; t.ultCd = G.time + U.cd;
+  if (G.cmdBy && G.cmdBy !== pid) return; t.ultCd = G.time + U.cd * .4;
   const by = pid || 'tw', W = 1 + G.wave * .08, inR = (rr) => [...EN.values()].filter(e => !e.dead && Math.hypot(e.pos.x - x, e.pos.z - z) < rr + e.T.r);
   const hit = (e, d, eff) => damageEnemy(e, d, by, Object.assign({ elem: TOWER_ELEM[t.type] }, eff || {}));
   strikeFx(U.k, x, z, U.r); if (G.online) Net.bcast({ t: 'strikefx', k: U.k, x: r2(x), z: r2(z), r: U.r, s: spot });
@@ -6892,7 +6898,7 @@ function makeSnap() {
     t: 's', g: G.gold, hg: Math.floor(G.hgold || 0), ch: G.core ? [Math.ceil(G.coreHp.def), Math.ceil(G.coreHp.atk)] : 0, l: G.lives, w: G.wave, rf: Math.floor(G.rift), br: G.breaching ? 1 : 0, ph: G.phase === 'build' ? 0 : 1, pt: r2(G.phaseT), rq: G.spawnQ.length + nonWildCount(),
     p: [...PL.values()].map(p => [p.id, r2(p.pos.x), r2(p.pos.y), r2(p.pos.z), r2(p.yaw), r2(p.pitch), Math.round(p.hp), Math.round(p.maxHp), p.alive ? 1 : 0, p.invis ? 1 : 0, r2(p.spd || 0), p.kills || 0, p.deaths || 0, p.lvl || 1, p.atk || 0, Math.max(0, TEAM_CODES.indexOf(p.team || 'def')), p.veh || 0, p.pk || 0, p.cp || 0]),
     e: [...EN.values()].filter(e => !e.dead).map(e => [e.id, ETYPE_KEYS.indexOf(e.type), r2(e.pos.x), r2(e.pos.y), r2(e.pos.z), r2(e.yaw), Math.round(e.hp), e.maxHp, e.state, e.wild ? 1 : 0, (e.poisonT > 0 ? 1 : 0) | (e.burnT > 0 ? 2 : 0) | (e.slowT > 0 ? 4 : 0) | (e.atkAnim > .3 ? 8 : 0)]),
-    s: [...SO.values()].map(s => [s.id, r2(s.pos.x), r2(s.pos.y), r2(s.pos.z), r2(s.tyaw), s.alive ? 1 : 0, s.atk > .25 ? 1 : 0, s.tower.lvl])
+    s: [...SO.values()].map(s => [s.id, r2(s.pos.x), r2(s.pos.y), r2(s.pos.z), r2(s.tyaw), s.alive ? 1 : 0, s.atk > .25 ? 1 : 0, s.tower.lvl, s.maxHp ? Math.round(s.hp / s.maxHp * 100) : 100])
   };
 }
 function applySnap(m) {
@@ -6915,7 +6921,7 @@ function applySnap(m) {
   for (const a of m.s) {
     const id = a[0]; ss.add(id); let s = SO.get(id);
     if (!s || s.lvl !== a[7]) { if (s) scene.remove(s.model.g); s = { id, remote: true, lvl: a[7], model: buildSoldierModel(a[7]), pos: V3(a[1], a[2], a[3]), tpos: V3(), yaw: a[4], tyaw: a[4], alive: true, atk: 0, spd: 0 }; scene.add(s.model.g); SO.set(id, s); }
-    s.tpos.set(a[1], a[2], a[3]); s.tyaw = a[4]; s.alive = !!a[5]; if (a[6] && s.atk <= 0) s.atk = .35;
+    s.tpos.set(a[1], a[2], a[3]); s.tyaw = a[4]; s.alive = !!a[5]; s.hpr = a[8] != null ? a[8] / 100 : 1; if (a[6] && s.atk <= 0) s.atk = .35;
   }
   for (const [id, s] of SO) if (!ss.has(id)) { scene.remove(s.model.g); SO.delete(id); }
 }
@@ -7009,7 +7015,7 @@ function clientRecv(m) {
     case 'deny': flashCenterSmall(m.m); Snd.play('deny'); break;
     case 'ahl': ahApplyList(m); break;
     case 'ruin': case 'ruinw': case 'thp': clientRuinMsg(m); break;
-    case 'strikefx': strikeFx(m.k, m.x, m.z, m.r); { const t = TW.get(m.s); if (t && ULTS[t.type]) t.ultCd = G.time + ULTS[t.type].cd; } break;
+    case 'strikefx': strikeFx(m.k, m.x, m.z, m.r); { const t = TW.get(m.s); if (t && ULTS[t.type]) t.ultCd = G.time + ULTS[t.type].cd * .4; } break;
     case 'cmdby': G.cmdBy = m.id; break;
     case 'hjv': hijackReply(m.by, beHijacked(m.by)); break;
     case 'hjt': takeVehicle(m.st); break;
@@ -7352,7 +7358,7 @@ function updateHUD(dt) {
       else if (it.kind === 'chest') pr = `<kbd>F</kbd> Open treasure chest`;
       else if (it.kind === 'vendor') pr = `<kbd>F</kbd> ${it.v.n} — ${it.v.s}`;
       else if (it.kind === 'cmd') pr = `<kbd>F</kbd> Command Center — aim the towers' ultimate strikes${G.cmdBy && G.cmdBy !== G.myId ? ' (someone is commanding)' : ''}`;
-      else if (it.kind === 'hall') pr = G.mode === 'siege' ? 'Hero Hall — loadouts locked during Siege' : `<kbd>F</kbd> Hero Hall — change class, race &amp; loadout`;
+      else if (it.kind === 'hall') pr = G.mode === 'siege' ? 'Hero Hall — loadouts locked during Siege' : `<kbd>F</kbd> Class &amp; Race Chamber — switch class, race, mastery &amp; loadout`;
       else if (it.kind === 'shrine') { const sh = WORLD.shrines[it.i]; pr = ME.shrineUsed ? `${sh.name} — used this wave` : `<kbd>F</kbd> Pray at ${sh.name} (${sh.desc})`; }
     } else if (ME.veh && !ME.inVeh && Math.hypot(ME.veh.pos.x - ME.pos.x, ME.veh.pos.z - ME.pos.z) < 7) pr = `<kbd>F</kbd> Enter vehicle`;
     else if (ME.buildMode && ME.wood < 10) pr = 'Out of wood — press <kbd>V</kbd> near trees to chop';
@@ -7484,7 +7490,7 @@ function openSettings() {
   const s = $('settings'); s.classList.remove('hidden');
   const bind = (id, key, fmt, apply) => { const el = $(id); if (el.type === 'checkbox') el.checked = !!SET[key]; else el.value = SET[key]; const show = () => { const v = $(id + 'V'); if (v) v.textContent = fmt(SET[key]); }; show(); el.oninput = el.onchange = () => { SET[key] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value; show(); saveSet(); apply && apply(); }; };
   bind('sMvol', 'mvol', v => Math.round(v * 100) + '%', () => Music.setVol(SET.mvol)); renderMusicSlots();
-  bind('sSens', 'sens', v => v.toFixed(2)); bind('sFov', 'fov', v => v); bind('sVol', 'vol', v => Math.round(v * 100) + '%', () => Snd.setVol(SET.vol)); bind('sQual', 'quality', v => '', applyQuality); bind('sInv', 'inv', v => ''); bind('sMiss', 'missAuto', v => ''); bind('sDiff', 'diff', v => ''); renderHotkeySettings();
+  bind('sSens', 'sens', v => v.toFixed(2)); bind('sFov', 'fov', v => v); bind('sVol', 'vol', v => Math.round(v * 100) + '%', () => Snd.setVol(SET.vol)); bind('sQual', 'quality', v => '', applyQuality); bind('sInv', 'inv', v => ''); bind('sGod', 'towerGod', v => ''); bind('sMiss', 'missAuto', v => ''); bind('sDiff', 'diff', v => ''); renderHotkeySettings();
 }
 function startSolo(online) {
   G.isHost = true; G.myId = 'host'; PL.clear(); const hp = newPlayer('host', pubProf()); hp.team = 'def'; PL.set('host', hp); ME.team = 'def';
@@ -9796,6 +9802,252 @@ addEventListener('mousemove', e => { if (!VW.open) return; if (locked || softLoc
 addEventListener('mousedown', e => { if (!VW.open) return; if (VW.el && VW.el.contains(e.target)) return; e.stopImmediatePropagation(); e.preventDefault(); if (e.button === 0) vwPick(); else vwClose(); }, true);
 window.__rg.VTRACKS = VTRACKS; window.__rg.trackLvl = trackLvl; window.__rg.vtracks = vtracks; window.__rg.VW = VW; window.__rg.vwOpen = vwOpen; window.__rg.vwPick = vwPick; window.__rg.NAPALM = NAPALM;
 window.__rg.openMarket = openMarket;
+
+// ================= towers: faster attacks, reinforcement, unbreakable option =================
+const tStat0bt = tStat;
+tStat = function (t) { const s = tStat0bt(t); if (s && !s._fast) { s._fast = 1; if (s.rate) s.rate *= .7; if (s.range && t.type !== 'barracks') s.range = Math.round(Math.max(s.range * 1.4, 24)); } return s; };
+const RF_COST = [400, 800, 1400], RF_MAX = 3;
+const applyTower0bt = applyTower;
+applyTower = function (spot, type, lvl, spec, sk) { if (!type) RF.delete(spot); return applyTower0bt(spot, type, lvl, spec, sk); };
+function hostReinforce(spot, pid) {
+  const t = TW.get(spot); if (!t) return; const l = RF.get(spot) || 0; if (l >= RF_MAX) return deny(pid, 'Fully reinforced');
+  const c = RF_COST[l]; if (G.gold < c) return deny(pid, 'Not enough gold'); G.gold -= c;
+  const before = towerMaxHp(t); RF.set(spot, l + 1); t.hp = Math.min(towerMaxHp(t), (t.hp ?? before) + (towerMaxHp(t) - before) + before * .25);
+  const m = { t: 'rf', s: spot, l: l + 1, h: Math.round(t.hp) }; if (G.online) Net.bcast(m); onReinforce(m);
+}
+function onReinforce(m) { RF.set(m.s, m.l); const t = TW.get(m.s); if (!t) return; t.hp = m.h; const s = t.s; burst(V3(s.x, s.y + 3, s.z), 40, '#c8d0da', 5, .8, .6, { up: 2 }); Snd.play('build', V3(s.x, s.y, s.z)); if (ME.menuSpot === m.s) renderTowerMenu(); }
+const hostTower0rf = hostTower;
+hostTower = function (spot, act, type, pid) { if (act === 'reinforce') return hostReinforce(spot, pid); return hostTower0rf(spot, act, type, pid); };
+const towerKey0rf = towerKey;
+towerKey = function (n) {
+  const i = ME.menuSpot, t = TW.get(i);
+  if (t && n === 5) { const l = RF.get(i) || 0; if (l >= RF_MAX) { flashCenterSmall('Fully reinforced'); return; } if (myGold() < RF_COST[l]) { flashCenterSmall('Not enough gold'); Snd.play('deny'); return; } requestTower(i, 'reinforce'); refreshTowerMenuSoon(); return; }
+  return towerKey0rf(n);
+};
+const renderTowerMenu0rf = renderTowerMenu;
+renderTowerMenu = function () {
+  const r = renderTowerMenu0rf.apply(this, arguments); const i = ME.menuSpot, t = TW.get(i); if (!t) return r;
+  const l = RF.get(i) || 0, c = RF_COST[l], el = $('towerMenu'); if (!el) return r;
+  el.insertAdjacentHTML('beforeend', `<div class="tc ${l >= RF_MAX || myGold() < c ? 'no' : ''}"><span class="k2">5</span><div class="ti">🧱</div><div class="tn">Reinforce <span style="color:#ffd34d">${'★'.repeat(l)}${'☆'.repeat(RF_MAX - l)}</span></div><div class="td">+60% max health per level (now ${towerMaxHp(t)})</div><div class="tp">${l >= RF_MAX ? 'MAX' : c + ' gold'}</div></div>`);
+  return r;
+};
+const hostMonsterTowerDamage0bt = hostMonsterTowerDamage;
+hostMonsterTowerDamage = function (t, dmg) {
+  if (SET.towerGod && G.mode === 'coop' && TW.has(t.spot)) { const h = t.hp ?? towerMaxHp(t); if (h - dmg * (t.type === 'barracks' ? .7 : 1) <= 1) { t.hp = 1; t.lastHit = G.time; return; } }
+  return hostMonsterTowerDamage0bt(t, dmg);
+};
+
+// ================= loot: boss rewards + one-time pickups =================
+const LOOT_KINDS = {
+  rocket: { n: 'Rocket Launcher', i: '🚀', col: '#ff8a2a', uses: 4, d: 'C fires a rocket (4 shots)' },
+  strike: { n: 'Airstrike Phone', i: '📱', col: '#ff3a3a', uses: 1, d: 'C calls a bombing run where you aim' },
+  med: { n: 'Med Kit', i: '💊', col: '#4ae86a', d: 'Heals 60% at once' },
+  gold: { n: 'Gold Bag', i: '💰', col: '#ffd34d', d: 'Gold for the team' },
+  crowns: { n: 'Crown Cache', i: '👑', col: '#d9a0ff', d: 'Bonus crowns' },
+};
+const LOOT = new Map(); let lootId = 1;
+function lootMesh(k) {
+  const L = LOOT_KINDS[k], g = new THREE.Group(); const b = new THREE.Mesh(new THREE.BoxGeometry(.8, .8, .8), E(L.col, 1.6)); b.position.y = 1; g.add(b);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(.12, .12, 6, 6, 1, true), new THREE.MeshBasicMaterial({ color: L.col, transparent: true, opacity: .35, depthWrite: false })); beam.position.y = 3.5; g.add(beam);
+  g.userData.box = b; return g;
+}
+function onLootDrop(m) { if (LOOT.has(m.id)) return; const g = lootMesh(m.k); g.position.set(m.x, heightAt(m.x, m.z), m.z); scene.add(g); LOOT.set(m.id, { id: m.id, k: m.k, g, x: m.x, z: m.z, t: 45, v: m.v || 0 }); }
+function onLootGone(m) {
+  const L = LOOT.get(m.id); if (L) { scene.remove(L.g); LOOT.delete(m.id); } if (m.by !== G.myId) return; const K = LOOT_KINDS[m.k]; Snd.play('buy');
+  if (m.k === 'med') { ME.hp = Math.min(ME.maxHp, ME.hp + ME.maxHp * .6); flashCenterSmall('💊 Med Kit — healed!'); }
+  else if (m.k === 'gold') flashCenterSmall(`💰 +${m.v} gold for the team`);
+  else if (m.k === 'crowns') { earnCrowns(m.v, 'crown cache'); flashCenterSmall(`👑 +${m.v} crowns`); }
+  else { ME.pick = { k: m.k, n: K.uses }; flashCenterSmall(`${K.i} ${K.n} — ${K.d}`); }
+  pickHud();
+}
+function hostDropLoot(k, x, z, v) { const m = { t: 'ldrop', id: lootId++, k, x: r2(x), z: r2(z), v: v || 0 }; if (G.online) Net.bcast(m); onLootDrop(m); }
+function hostLootPick(id, pid) { const L = LOOT.get(id); if (!L) return; if (L.k === 'gold') G.gold += L.v; const m = { t: 'lgone', id, by: pid, k: L.k, v: L.v }; if (G.online) Net.bcast(m); onLootGone(m); }
+function rollLoot(e) {
+  if (!G.isHost || e.wild && !e.T.boss) return; const x = e.pos.x, z = e.pos.z;
+  if (e.T.boss) { const ks = ['rocket', 'strike', 'med', 'gold', 'crowns']; for (let i = 0; i < 5; i++) { const a = i * 1.26; hostDropLoot(ks[i], x + Math.cos(a) * 3, z + Math.sin(a) * 3, ks[i] === 'gold' ? 300 + G.wave * 40 : ks[i] === 'crowns' ? 40 + G.wave * 4 : 0); } return; }
+  const big = (e.T.hp || 0) > 400; if (Math.random() > (big ? .14 : .05)) return;
+  const r = Math.random(), k = r < .3 ? 'gold' : r < .55 ? 'med' : r < .8 ? 'rocket' : r < .93 ? 'strike' : 'crowns';
+  hostDropLoot(k, x, z, k === 'gold' ? 60 + G.wave * 12 : k === 'crowns' ? 10 + G.wave : 0);
+}
+const killEnemy0bt = killEnemy;
+killEnemy = function (e, by) { const was = e.dead; const r = killEnemy0bt(e, by); if (!was && e.dead) try { rollLoot(e); } catch (x) { console.warn('loot', x); } return r; };
+// boss kills: every hero gets crowns, XP and a piece of gear they don't own yet
+function bossGear() {
+  const L = prog().lvl, pool = [...(WEAPONS[PROF.cls] || []).map(w => [w, 'weapon']), ...ARMOR_SHOP.map(a => [a, 'armor']), ...TRINKETS.map(t => [t, 'trinket'])].filter(([it]) => !owns(it.id) && (it.lvl || 1) <= L + 4);
+  if (!pool.length) return null; const [it] = pool[Math.floor(Math.random() * pool.length)]; PROF.owned.push(it.id); return it;
+}
+const onKill0bt = onKill;
+onKill = function (m) {
+  const r = onKill0bt(m); const T = ETYPES[m.ty];
+  if (T && T.boss) { const cr = 60 + (G.wave || 1) * 8; earnCrowns(cr, 'boss slain'); gainXP(300 + G.wave * 20); const it = bossGear(); saveProf();
+    setTimeout(() => { centerMsg('👑 BOSS LOOT', `+${cr} crowns${it ? ` · New gear: ${it.name || it.n}` : ''} · loot crates dropped!`); Snd.play('level'); }, 900); }
+  return r;
+};
+function lootTick(dt) {
+  for (const L of LOOT.values()) { L.g.userData.box.rotation.y += dt * 2; L.g.userData.box.position.y = 1 + Math.sin(G.time * 3 + L.id) * .2;
+    if (G.isHost) { L.t -= dt; if (L.t <= 0) { const m = { t: 'lgone', id: L.id, by: null, k: L.k }; if (G.online) Net.bcast(m); onLootGone(m); continue; } }
+    if (ME.alive && !ME.inVeh && Math.hypot(L.x - ME.pos.x, L.z - ME.pos.z) < 2 && !L.asked) { L.asked = G.time; if (G.isHost) hostLootPick(L.id, G.myId); else Net.send({ t: 'lpick', id: L.id }); }
+    if (L.asked && G.time - L.asked > 2) L.asked = 0; }
+}
+function pickHud() {
+  let el = $('pickHud'); if (!el) { el = document.createElement('div'); el.id = 'pickHud'; el.style.cssText = 'position:fixed;right:18px;bottom:150px;z-index:5;font:700 14px system-ui,sans-serif;color:#fff;background:rgba(14,16,24,.8);border:2px solid #ffd36b;border-radius:10px;padding:6px 10px;pointer-events:none;text-shadow:0 1px 2px #000'; document.body.appendChild(el); }
+  const p = ME.pick; el.style.display = p && G.state === 'play' ? '' : 'none'; if (p) el.innerHTML = `<kbd style="background:#ffd36b;color:#000;border-radius:4px;padding:0 5px">C</kbd> ${LOOT_KINDS[p.k].i} ${LOOT_KINDS[p.k].n}${p.n > 1 ? ' ×' + p.n : ''}`;
+}
+function usePick() {
+  const p = ME.pick; if (!p || !ME.alive || ME.inVeh) return; const { o, d } = aimRay(0);
+  if (p.k === 'rocket') { const st = muzzlePos(), vel = d.clone().multiplyScalar(75);
+    spawnProj({ kind: 'rocket', pos: st, vel, life: 4, rad: .45, onHit: (e, hp) => explodeAt(hp, 6.5, 260, { stun: .5 }) }); sendFx({ k: 'pp', kind: 'rocket', p: pv(st), v: pv(vel), g: 0 }); Snd.play('rocket'); shake(.15); }
+  else if (p.k === 'strike') { const r = rayHit(o, d, 400), tp = o.clone().addScaledVector(d, r.e ? r.e.t : r.w); const fx = -Math.sin(ME.yaw), fz = -Math.cos(ME.yaw);
+    flashCenterSmall('📱 Airstrike inbound!'); Snd.play('horn'); burst(V3(tp.x, tp.y + .5, tp.z), 30, '#ff3a3a', 4, 1, .6, { up: 3 });
+    for (let i = 0; i < 9; i++) setTimeout(() => { const q = V3(tp.x + fx * (i - 4) * 4, 0, tp.z + fz * (i - 4) * 4); q.y = heightAt(q.x, q.z); explodeAt(q, 7.5, 300, { stun: .6, burn: 12 }); shake(.25); }, 1500 + i * 140); }
+  p.n--; if (p.n <= 0) ME.pick = null; pickHud();
+}
+addEventListener('keydown', e => { if (e.code !== 'KeyC' || e.repeat || G.state !== 'play' || chatOpen || ME.inVeh || ME.cmd) return; const ae = document.activeElement; if (ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) return; usePick(); });
+const hostRecv0bt = hostRecv;
+hostRecv = function (pid, m) { if (m && m.t === 'lpick') return hostLootPick(m.id, pid); return hostRecv0bt(pid, m); };
+const clientRecv0bt = clientRecv;
+clientRecv = function (m) { if (m) { if (m.t === 'ldrop') return onLootDrop(m); if (m.t === 'lgone') return onLootGone(m); if (m.t === 'rf') return onReinforce(m); } return clientRecv0bt(m); };
+const resetGame0bt = resetGame;
+resetGame = function () { for (const L of LOOT.values()) scene.remove(L.g); LOOT.clear(); RF.clear(); ME.pick = null; pickHud(); return resetGame0bt.apply(this, arguments); };
+
+// ================= ally health bars =================
+const AB = { layer: null, els: new Map() };
+const _abV = new THREE.Vector3();
+function allyBarsTick() {
+  if (!AB.layer) { AB.layer = document.createElement('div'); AB.layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:1;overflow:hidden'; document.body.insertBefore(AB.layer, document.body.firstChild); }
+  const show = G.state === 'play' && !isHub(); AB.layer.style.display = show ? '' : 'none'; if (!show) return;
+  const seen = new Set(), W = innerWidth, H = innerHeight, cam = camera.position;
+  const put = (key, pos, y, f, col) => {
+    if (cam.distanceTo(pos) > (ME.cmd ? 400 : 60)) return; _abV.set(pos.x, pos.y + y, pos.z).project(camera); if (_abV.z > 1 || Math.abs(_abV.x) > 1.05 || Math.abs(_abV.y) > 1.05) return;
+    let el = AB.els.get(key); if (!el) { el = document.createElement('div'); el.style.cssText = 'position:absolute;width:34px;height:5px;margin-left:-17px;background:rgba(0,0,0,.6);border:1px solid rgba(0,0,0,.8);border-radius:3px;overflow:hidden'; el.innerHTML = '<i style="display:block;height:100%"></i>'; AB.layer.appendChild(el); AB.els.set(key, el); }
+    el.style.left = ((_abV.x + 1) / 2 * W).toFixed(1) + 'px'; el.style.top = ((1 - _abV.y) / 2 * H).toFixed(1) + 'px'; el.style.display = '';
+    const i = el.firstChild, w = Math.round(clamp(f, 0, 1) * 100) + '%'; if (i.style.width !== w) i.style.width = w; const c = f > .5 ? col : f > .25 ? '#ffc94a' : '#ff5a4a'; if (i._c !== c) { i.style.background = c; i._c = c; } seen.add(key);
+  };
+  for (const s of SO.values()) { if (!s.alive || !s.model) continue; const f = s.remote ? (s.hpr ?? 1) : (s.maxHp ? s.hp / s.maxHp : 1); put('s' + s.id, s.model.g.position, 2.6, f, '#5fe06a'); }
+  for (const b of SQ.bots) { if (!b.h || b.down > 0 || (b.team && b.team !== (ME.team || 'def') && G.mode === 'siege')) continue; put('b' + b.id, b.h.g.position, 2.75, b.maxHp ? b.hp / b.maxHp : 1, '#5fd0ff'); }
+  for (const [k, el] of AB.els) if (!seen.has(k)) { if (el.style.display !== 'none') el.style.display = 'none'; if (k[0] === 's' && !SO.has(+k.slice(1)) && !SO.has(k.slice(1))) { el.remove(); AB.els.delete(k); } }
+}
+const updateHUD0bt = updateHUD;
+updateHUD = function (dt) { const r = updateHUD0bt(dt); try { lootTick(dt); allyBarsTick(); } catch (e) { console.warn('batch', e); } return r; };
+
+// ================= build towers from the command view =================
+// click a tower pad (or a tower) in the command view to open its menu; number keys then build/upgrade, Esc closes the menu
+function cmdSpotAt(p) { let bi = -1, bd = 6; SPOTS.forEach((s, i) => { const d = Math.hypot(s.x - p.x, s.z - p.z); if (d < bd) { bd = d; bi = i; } }); return bi; }
+canvas.addEventListener('mousedown', e => {
+  if (!ME.cmd || e.button !== 0) return; const p = cmdGround(e.clientX, e.clientY); if (!p) return; const i = cmdSpotAt(p); if (i < 0) return;
+  if (G.mode === 'siege' && (ME.team === 'atk' && !G.core || G.core && spotTeam(i) !== ME.team)) return;
+  e.stopImmediatePropagation(); ME.menuSpot = i; renderTowerMenu(); $('towerMenu').classList.remove('hidden'); Snd.play('ui');
+}, true);
+const cmdKey0bt = cmdKey;
+cmdKey = function (code) {
+  if (ME.menuSpot >= 0) {
+    if (code === 'Escape' || code === 'KeyF') { closeTowerMenu(); return; }
+    const dn = code.startsWith('Digit') ? +code.slice(5) : code.startsWith('Numpad') ? +code.slice(6) : 0;
+    if (dn >= 1 && dn <= 9) { towerKey(dn); setTimeout(() => { if (ME.menuSpot >= 0) renderTowerMenu(); }, 120); return; }
+    if (code === 'Digit0' && !TW.get(ME.menuSpot)) { towerPageFlip(); return; }
+    if (code === 'Space' && ME.sellArm) { requestTower(ME.menuSpot, 'sell'); ME.sellArm = null; closeTowerMenu(); return; }
+  }
+  return cmdKey0bt(code);
+};
+const renderCmdUI0bt = renderCmdUI;
+renderCmdUI = function () { const r = renderCmdUI0bt.apply(this, arguments); const h = $('cmdUI') && $('cmdUI').querySelector('.cmdh small'); if (h && !h.dataset.b) { h.dataset.b = 1; h.insertAdjacentHTML('beforeend', ' · click a tower pad to build or upgrade'); } return r; };
+// keep the tower menu open while commanding (the walk-away check uses your hero's position)
+const updatePlayer0bt = updatePlayer;
+updatePlayer = function (dt) { const keep = ME.cmd && ME.menuSpot >= 0 ? ME.menuSpot : -1; const r = updatePlayer0bt(dt); if (keep >= 0 && ME.menuSpot < 0 && ME.cmd) { ME.menuSpot = keep; $('towerMenu').classList.remove('hidden'); } return r; };
+
+// ================= class & race mastery =================
+// Every class and every race levels on its own from the XP you earn while playing it. Each level = 1 mastery point for that class or race.
+const MA_NEED = l => 300 + 220 * l, MA_MAX = 25;
+const AB_TIERS = [{ n: 'Quickened', i: '⌛', d: '-25% cooldown', c: 1 }, { n: 'Empowered', i: '💥', d: '+40% ability damage', c: 2 }, { n: 'Echo', i: '🔁', d: 'casts a free second time 0.7s later', c: 3 }];
+const RACE_TIERS = [{ n: 'Swift Blood', i: '⌛', d: '-30% racial cooldown', c: 1 }, { n: 'Ancestral Might', i: '💥', d: '+25% damage for 8s after your racial', c: 2 }, { n: 'Surge', i: '⚡', d: 'racial also heals 30% and grants haste for 6s', c: 3 }];
+function mastery(kind, key) {
+  PROF.mast ??= { c: {}, r: {} }; const box = PROF.mast[kind];
+  if (!box[key]) { let best = 1; for (const k in PROF.prog || {}) { const [c, r] = k.split('|'); if ((kind === 'c' ? c : r) === key) best = Math.max(best, PROF.prog[k].lvl || 1); }
+    box[key] = { lvl: Math.max(1, Math.floor(best * .6)), xp: 0, sp: 0, up: {} }; }
+  return box[key];
+}
+function maPts(m) { return (m.lvl - 1) - m.sp; }
+function clsMa() { return mastery('c', PROF.sub || PROF.cls); }
+function raceMa() { return mastery('r', PROF.race); }
+function abTier(i) { if (isPvP()) return 0; return clsMa().up['a' + i] || 0; }
+const gainXP0bt = gainXP;
+gainXP = function (n) {
+  const r = gainXP0bt(n); if (isPvP()) return r; const x = n * (RACES[PROF.race].xp || 1);
+  for (const [m, label] of [[clsMa(), (CLASSES[PROF.cls].name)], [raceMa(), RACES[PROF.race].name]]) {
+    if (m.lvl >= MA_MAX) continue; m.xp += x; let up = false; while (m.lvl < MA_MAX && m.xp >= MA_NEED(m.lvl)) { m.xp -= MA_NEED(m.lvl); m.lvl++; up = true; }
+    if (up) { feed(`⭐ <b>${esc(label)}</b> mastery reached level ${m.lvl} — spend points in the Class &amp; Race Chamber`); Snd.play('level'); saveProf(); } }
+  return r;
+};
+const abCdM0bt = abCdM; abCdM = function (i) { return abCdM0bt(i) * (abTier(i) >= 1 ? .75 : 1); };
+const abPow0bt = abPow; abPow = function (i) { return abPow0bt(i) * (abTier(i) >= 2 ? 1.4 : 1); };
+let ECHOING = false;
+const useAbility0bt = useAbility;
+useAbility = function (i) {
+  const before = ME.cd[i]; const r = useAbility0bt(i);
+  if (!ECHOING && i < 2 && before <= 0 && ME.cd[i] > 0) {
+    if (abTier(i) >= 1 && !(abCdM0bt(i) < abCdM(i))) { /* cooldown handled inside via abCdM where used */ }
+    if (abTier(i) >= 3) setTimeout(() => { if (!ME.alive || G.state !== 'play') return; const cd = ME.cd[i], res = ME.res; ME.cd[i] = 0; ECHOING = true; try { useAbility0bt(i); } finally { ECHOING = false; ME.cd[i] = cd; ME.res = res; } }, 700);
+  }
+  return r;
+};
+// abilities that don't read abCdM still get the Quickened cut
+const useAbility1bt = useAbility;
+useAbility = function (i) { const before = ME.cd[i]; const r = useAbility1bt(i); if (!ECHOING && i < 2 && before <= 0 && ME.cd[i] > 0 && abTier(i) >= 1 && !ME._cdCut) { ME.cd[i] *= .9; } return r; };
+const useRacial0bt = useRacial;
+useRacial = function () {
+  const before = ME.rcd; const r = useRacial0bt(); if (!(before <= 0 && ME.rcd > 0) || isPvP()) return r; const t = raceMa().up.r || 0;
+  if (t >= 1) ME.rcd *= .7; if (t >= 2) ME.ancT = G.time + 8;
+  if (t >= 3) { ME.hp = Math.min(ME.maxHp, ME.hp + ME.maxHp * .3); ME.buffs.haste = 6; burst(V3(ME.pos.x, ME.pos.y + 1, ME.pos.z), 30, '#9fe8ff', 5, .6, .5, { up: 2 }); }
+  return r;
+};
+const stats0bt = stats;
+stats = function () {
+  const s = stats0bt.apply(this, arguments); if (isPvP()) return s; const cm = clsMa(), rm = raceMa();
+  const pr = cm.up.p || 0, he = rm.up.h || 0;
+  s.dmg *= (1 + .05 * pr) * (1 + .03 * he) * (ME.ancT > G.time ? 1.25 : 1); s.maxHp = Math.round(s.maxHp * (1 + .05 * he)); return s;
+};
+function maRow(kind, slot, label, ic, tiers, cur, pts) {
+  let h = `<div class="rrow" style="align-items:flex-start"><span>${ic} <b>${label}</b><br>`;
+  tiers.forEach((T, j) => { const got = cur > j, next = cur === j; h += `<small style="display:block;color:${got ? '#9fe89f' : next ? '#fff' : '#8e8370'}">${got ? '✔' : next ? '▸' : '·'} ${T.i} ${T.n} — ${T.d} (${T.c} pt${T.c > 1 ? 's' : ''})</small>`; });
+  h += `</span>${cur < tiers.length ? `<button class="btn prim sm" data-ma="${kind}|${slot}" ${pts < tiers[cur].c ? 'disabled' : ''}>Unlock ${tiers[cur].n}</button>` : '<span class="eq">MAX</span>'}</div>`; return h;
+}
+function masteryHtml() {
+  const cm = clsMa(), rm = raceMa(), Cc = CLASSES[PROF.cls], R = RACES[PROF.race], cp = maPts(cm), rp = maPts(rm);
+  let h = `<div class="agrp" style="margin-top:14px">⭐ ${esc(Cc.name)} mastery — level ${cm.lvl}${cm.lvl < MA_MAX ? ` <small>(${Math.floor(cm.xp)}/${MA_NEED(cm.lvl)} XP)</small>` : ' MAX'} · <span style="color:#9fe89f">${cp} point${cp === 1 ? '' : 's'}</span></div>`;
+  (Cc.ab || []).slice(0, 2).forEach((a, i) => { h += maRow('c', 'a' + i, a.n, ['Q', 'E'][i] + ' ·', AB_TIERS, cm.up['a' + i] || 0, cp); });
+  { const p = cm.up.p || 0; h += `<div class="rrow"><span>⚔ <b>Class Prowess</b> <span style="color:#ffd34d">${'★'.repeat(p)}${'☆'.repeat(5 - p)}</span><small> +5% damage per rank</small></span>${p < 5 ? `<button class="btn prim sm" data-ma="c|p" ${cp < 1 ? 'disabled' : ''}>1 pt</button>` : '<span class="eq">MAX</span>'}</div>`; }
+  h += `<div class="agrp" style="margin-top:10px">⭐ ${esc(R.name)} mastery — level ${rm.lvl}${rm.lvl < MA_MAX ? ` <small>(${Math.floor(rm.xp)}/${MA_NEED(rm.lvl)} XP)</small>` : ' MAX'} · <span style="color:#9fe89f">${rp} point${rp === 1 ? '' : 's'}</span></div>`;
+  h += maRow('r', 'r', R.act ? R.act.n : 'Racial', 'G ·', RACE_TIERS, rm.up.r || 0, rp);
+  { const p = rm.up.h || 0; h += `<div class="rrow"><span>🧬 <b>Heritage</b> <span style="color:#ffd34d">${'★'.repeat(p)}${'☆'.repeat(5 - p)}</span><small> +5% health and +3% damage per rank</small></span>${p < 5 ? `<button class="btn prim sm" data-ma="r|h" ${rp < 1 ? 'disabled' : ''}>1 pt</button>` : '<span class="eq">MAX</span>'}</div>`; }
+  h += `<div style="font-size:12px;color:#8e8370;margin-top:6px">Each class and each race levels on its own while you play it. Switch above to grow a different one. Mastery is off in Siege PvP.</div>`;
+  return h;
+}
+const renderHeroHall0bt = renderHeroHall;
+renderHeroHall = function () {
+  const r = renderHeroHall0bt.apply(this, arguments); const body = $('hallBody'); body.insertAdjacentHTML('beforeend', masteryHtml());
+  body.querySelectorAll('[data-ma]').forEach(b => b.onclick = () => {
+    const [kind, slot] = b.dataset.ma.split('|'); const m = kind === 'c' ? clsMa() : raceMa(), cur = m.up[slot] || 0, pts = maPts(m);
+    const cost = slot === 'p' || slot === 'h' ? (cur >= 5 ? 99 : 1) : ((kind === 'c' ? AB_TIERS : RACE_TIERS)[cur] || { c: 99 }).c;
+    if (pts < cost) { Snd.play('deny'); return; } m.up[slot] = cur + 1; m.sp += cost; Snd.play('level'); ME.maxHp = stats().maxHp; saveProf(); renderHeroHall();
+  });
+  const h2 = $('hall') && $('hall').querySelector('h2'); if (h2) h2.textContent = '🏰 Class & Race Chamber';
+  return r;
+};
+// a beacon over the chamber door so it's easy to find in the castle
+let chamberMark = null;
+function chamberTick() {
+  if (!WORLD.heroHall || isHub()) { if (chamberMark) chamberMark.visible = false; return; }
+  if (!chamberMark) { chamberMark = new THREE.Group(); const beam = new THREE.Mesh(new THREE.CylinderGeometry(.5, .5, 14, 10, 1, true), new THREE.MeshBasicMaterial({ color: '#c9a0ff', transparent: true, opacity: .22, depthWrite: false })); beam.position.y = 7; chamberMark.add(beam);
+    const plate = makeNameplate('Class & Race Chamber', '#d9b8ff', 'F — switch class, race, mastery'); plate.position.y = 5.2; chamberMark.add(plate); scene.add(chamberMark); }
+  chamberMark.visible = G.state === 'play'; chamberMark.position.set(WORLD.heroHall.x, WORLD.heroHall.y, WORLD.heroHall.z);
+}
+const updateHUD1bt = updateHUD;
+updateHUD = function (dt) { const r = updateHUD1bt(dt); try { chamberTick(); } catch (e) { console.warn('chamber', e); } return r; };
+window.__rg.LOOT = LOOT; window.__rg.hostDropLoot = hostDropLoot; window.__rg.usePick = usePick; window.__rg.RF = RF; window.__rg.mastery = mastery; window.__rg.clsMa = clsMa; window.__rg.raceMa = raceMa; window.__rg.makeWave = makeWave; window.__rg.waveCurve = waveCurve; window.__rg.towerMaxHp = towerMaxHp; window.__rg.towerKey = towerKey; window.__rg.openHeroHall = openHeroHall; window.__rg.killEnemy = killEnemy; window.__rg.cmdKey = cmdKey; window.__rg.tStat = tStat; window.__rg.hostMonsterTowerDamage = hostMonsterTowerDamage;
+
+// ================= manning a tower: the walls protect you (-75% damage taken) =================
+const hurtMe0bt = hurtMe;
+hurtMe = function (amt, src, fall, by) { if (ME.manned >= 0 && !fall && amt > 0) amt *= .25; return hurtMe0bt(amt, src, fall, by); };
 
 </script>
 </body>
